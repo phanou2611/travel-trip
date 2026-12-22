@@ -1,0 +1,77 @@
+# Travel & Trip — votre application de carnets de voyage
+
+Une application qui s'installe sur l'écran d'accueil de l'iPhone ou d'Android, qui fonctionne sans connexion et qui synchronise vos carnets entre vos appareils. Le carnet **THAILANDE** est déjà dedans.
+
+Comptez environ 20 minutes pour la mise en place, à faire une seule fois.
+
+---
+
+## Étape 1 — Mettre l'application en ligne (GitHub Pages, gratuit)
+
+1. Créez un compte sur **github.com** (si vous n'en avez pas).
+2. En haut à droite, **+ › New repository**.
+   - Nom : `travel-trip`
+   - Cochez **Public**, puis **Create repository**.
+3. Sur la page du dépôt, cliquez sur **uploading an existing file**.
+4. Glissez **tout le contenu** du dossier `travel-trip` décompressé : `index.html`, `store.js`, `sw.js`, `seed.json`, `manifest.webmanifest`, `supabase.sql`, `README.md` et le dossier `icons`.
+5. Cliquez sur **Commit changes**.
+6. Allez dans **Settings › Pages**.
+   - Dans « Branch », choisissez **main** et **/ (root)**, puis **Save**.
+7. Après une à deux minutes, votre adresse apparaît, du type :
+   `https://VOTRE-PSEUDO.github.io/travel-trip/`
+
+> Astuce : dans claude.ai, **Réglages › Connecteurs › GitHub**, reliez votre compte. Je pourrai alors publier moi-même chaque nouvelle version dans ce dépôt.
+
+## Étape 2 — Créer l'espace de synchronisation (Supabase, gratuit)
+
+1. Créez un compte sur **supabase.com**, puis **New project**.
+   - Nom : `travel-trip`
+   - Choisissez un mot de passe de base de données (gardez-le pour vous) et la région **Europe**.
+2. Dans le menu de gauche, ouvrez **SQL Editor**.
+   - Collez le contenu du fichier `supabase.sql`, puis cliquez sur **Run**.
+   - Le message « Success » doit s'afficher.
+3. Dans **Authentication › URL Configuration** :
+   - Dans **Site URL**, mettez votre adresse GitHub Pages de l'étape 1.
+   - Cliquez sur **Save**.
+4. Dans **Project Settings › API** (ou **Data API / API Keys**), notez deux informations :
+   - **Project URL**, de la forme `https://xxxx.supabase.co`
+   - la clé **anon** (ou **publishable**). Cette clé est faite pour être utilisée dans une application ; vos carnets restent protégés par votre compte.
+   - N'utilisez jamais la clé **service_role / secret**.
+
+## Étape 3 — Installer l'application sur le téléphone
+
+**iPhone**
+1. Ouvrez l'adresse GitHub Pages dans **Safari**.
+2. Touchez le bouton **Partager**, puis **Sur l'écran d'accueil**, puis **Ajouter**.
+
+**Android**
+1. Ouvrez l'adresse dans **Chrome**.
+2. Ouvrez le menu **⋮**, puis touchez **Installer l'application** (ou **Ajouter à l'écran d'accueil**).
+
+## Étape 4 — Créer votre compte et synchroniser
+
+1. Dans l'application, touchez **Compte**.
+2. Collez l'**adresse du projet** et la **clé publique** de l'étape 2, puis touchez **Enregistrer**.
+3. Saisissez votre e-mail et un mot de passe de votre choix, puis touchez **Créer mon compte**.
+4. Ouvrez le lien de confirmation reçu par e-mail.
+5. Revenez dans l'application et touchez **Se connecter**. Le point devient vert : vos carnets sont en ligne.
+6. Sur un autre appareil (ordinateur, tablette…), faites les points 1, 2 et 5 avec le même e-mail : vous y retrouvez vos carnets.
+
+Vos modifications sont enregistrées d'abord sur l'appareil, même hors connexion. Elles sont envoyées dès que le réseau revient, et les autres appareils les reçoivent en moins d'une minute.
+
+## Les mises à jour
+
+- Chaque nouvelle version arrive par le dépôt GitHub : soit je la publie moi-même (si GitHub est relié à Claude), soit vous remplacez les fichiers par ceux que je vous envoie.
+- À la prochaine ouverture, l'application affiche **« Nouvelle version disponible › Mettre à jour »**.
+- Vos carnets ne sont jamais effacés par une mise à jour.
+
+## Sauvegarde
+
+Dans **Compte › Sauvegarde et réglages** :
+- **Exporter mes carnets** crée un fichier de sauvegarde ;
+- **Importer une sauvegarde** le recharge.
+
+## Bon à savoir
+
+- Mot de passe oublié : dans Supabase, **Authentication › Users**, puis menu **…** de votre compte, **Send password recovery**.
+- La version dans Claude reste utilisable, mais ses données sont séparées : à partir de maintenant, utilisez de préférence cette application-ci.

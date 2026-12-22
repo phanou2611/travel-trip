@@ -1,0 +1,252 @@
+/* Travel & Trip — stockage local + synchronisation Supabase
+   Remplace l'accès « window.claude.use('db') » de la version Claude.
+   Les données sont d'abord enregistrées sur l'appareil, puis envoyées
+   au compte Supabase dès qu'une connexion est disponible. */
+(() => {
+const APP_VERSION = '1.0.0';
+window.TT_VERSION = APP_VERSION;
+const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session';
+const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch (e) { return d } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k) } catch (e) {} }
+};
+
+/* ---------- magasin local ---------- */
+let store = ls.get(KEY, null);
+const fresh = !store;
+if (!store) store = { docs: {} };
+const docs = store.docs; // path -> {d: data|null, u: horodatage, x: à envoyer}
+const persist = () => ls.set(KEY, store);
+const docL = {}, colL = {};
+const colOf = p => p.split('/')[0];
+function snapDoc(p) { const r = docs[p]; const d = r && r.d != null ? r.d : null; return { id: p.split('/')[1], exists: d != null, data: () => clone(d) } }
+function snapCol(c) {
+  const list = Object.keys(docs).filter(p => colOf(p) === c && docs[p].d != null)
+    .map(p => ({ id: p.slice(c.length + 1), data: () => clone(docs[p].d) }));
+  return { docs: list, metadata: { fromCache: false }, size: list.length, empty: !list.length };
+}
+function emit(paths) {
+  const cols = new Set();
+  paths.forEach(p => { (docL[p] || new Set()).forEach(f => { try { f(snapDoc(p)) } catch (e) {} }); cols.add(colOf(p)) });
+  cols.forEach(c => (colL[c] || new Set()).forEach(f => { try { f(snapCol(c)) } catch (e) {} }));
+}
+function put(p, d) { docs[p] = { d: clone(d), u: Date.now(), x: 1 }; persist(); emit([p]); schedulePush() }
+const db = {
+  doc(p) {
+    return {
+      set: async d => put(p, d),
+      update: async d => put(p, Object.assign({}, docs[p] && docs[p].d || {}, d)),
+      delete: async () => put(p, null),
+      get: async () => snapDoc(p),
+      onSnapshot(f) { (docL[p] = docL[p] || new Set()).add(f); setTimeout(() => f(snapDoc(p)), 0); return () => docL[p].delete(f) }
+    };
+  },
+  collection(c) {
+    return {
+      get: async () => snapCol(c),
+      onSnapshot(f) { (colL[c] = colL[c] || new Set()).add(f); setTimeout(() => f(snapCol(c)), 0); return () => colL[c].delete(f) }
+    };
+  }
+};
+window.claude = { use: async n => n === 'db' ? db : null };
+
+/* premier lancement : carnet THAILANDE fourni avec l'application */
+const ready = (async () => {
+  if (!fresh) return;
+  try {
+    const seed = await (await fetch('seed.json', { cache: 'no-cache' })).json();
+    for (const p in seed) if (!docs[p]) docs[p] = { d: seed[p], u: 0, x: 1 };
+    persist(); emit(Object.keys(seed));
+  } catch (e) {}
+})();
+
+/* ---------- Supabase (synchronisation) ---------- */
+let cfg = ls.get(CFG, { url: '', key: '' });
+let ses = ls.get(SES, null); // {at, rt, exp, uid, email}
+let state = { msg: '', when: 0, busy: false };
+const base = () => cfg.url.replace(/\/+$/, '');
+const configured = () => !!(cfg.url && cfg.key);
+async function api(path, opt = {}, auth = true) {
+  const h = Object.assign({ apikey: cfg.key, 'Content-Type': 'application/json' }, opt.headers || {});
+  if (auth && ses) h.Authorization = 'Bearer ' + ses.at;
+  const r = await fetch(base() + path, Object.assign({}, opt, { headers: h }));
+  const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null } catch (e) {}
+  if (!r.ok) { const m = j && (j.msg || j.message || j.error_description || j.error) || ('Erreur ' + r.status); const er = new Error(m); er.status = r.status; throw er }
+  return j;
+}
+function keep(j) { ses = { at: j.access_token, rt: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 - 60000, uid: j.user && j.user.id, email: j.user && j.user.email }; ls.set(SES, ses) }
+async function token() {
+  if (!ses) return false;
+  if (Date.now() < ses.exp) return true;
+  try { keep(await api('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: ses.rt }) }, false)); return true }
+  catch (e) { if (e.status === 400 || e.status === 401) { ses = null; ls.del(SES) } return false }
+}
+const frFail = m => /invalid login/i.test(m) ? 'Adresse e-mail ou mot de passe incorrect.' : /not confirmed/i.test(m) ? 'Confirmez d\'abord votre adresse avec le lien reçu par e-mail.' : /already registered/i.test(m) ? 'Ce compte existe déjà : utilisez « Se connecter ».' : /password/i.test(m) && /6/.test(m) ? 'Le mot de passe doit faire au moins 6 caractères.' : /fetch|network/i.test(m) ? 'Pas de connexion internet.' : m;
+
+let pushT = null, syncing = null;
+function schedulePush() { clearTimeout(pushT); pushT = setTimeout(sync, 1500) }
+async function sync() {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    await ready;
+    if (!configured() || !ses) { status(configured() ? 'Non connecté : vos carnets restent sur cet appareil.' : 'Enregistré sur cet appareil.'); return }
+    if (!navigator.onLine) { status('Hors ligne : enregistré sur cet appareil, envoi dès le retour du réseau.'); return }
+    state.busy = true; render();
+    try {
+      if (!await token()) { status('Session expirée : reconnectez-vous.'); return }
+      const rows = await api('/rest/v1/tt_docs?select=path,data,deleted,updated_at');
+      const changed = [];
+      const remote = {};
+      for (const r of rows || []) remote[r.path] = r;
+      for (const p in remote) {
+        const r = remote[p], l = docs[p], ru = Number(r.updated_at) || 0;
+        if (!l || ru > l.u || (ru === l.u && l.x)) { docs[p] = { d: r.deleted ? null : r.data, u: ru, x: 0 }; changed.push(p) }
+      }
+      const up = Object.keys(docs).filter(p => docs[p].x && (!remote[p] || docs[p].u > (Number(remote[p].updated_at) || 0)));
+      Object.keys(docs).forEach(p => { if (docs[p].x && up.indexOf(p) < 0) docs[p].x = 0 });
+      if (up.length) {
+        await api('/rest/v1/tt_docs?on_conflict=user_id,path', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(up.map(p => ({ user_id: ses.uid, path: p, data: docs[p].d, deleted: docs[p].d == null, updated_at: docs[p].u }))) });
+        up.forEach(p => { if (docs[p]) docs[p].x = 0 });
+      }
+      persist();
+      if (changed.length) emit(changed);
+      state.when = Date.now(); status('Synchronisé');
+    } catch (e) { status('Synchronisation impossible : ' + frFail(e.message)) }
+    finally { state.busy = false; render() }
+  })();
+  try { await syncing } finally { syncing = null }
+}
+function status(m) { state.msg = m; render() }
+setInterval(() => { if (document.visibilityState === 'visible') sync() }, 20000);
+addEventListener('focus', () => sync());
+addEventListener('online', () => sync());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync() });
+
+/* ---------- interface « Compte & synchro » ---------- */
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const css = document.createElement('style');
+css.textContent = `#cloud-p .box{background:#fff;color:#1B1B3A;border:2px solid #1B1B3A;border-radius:16px;padding:14px 16px;display:grid;gap:10px}
+#cloud-p label{display:grid;gap:4px;font-weight:700;font-size:.9rem}#cloud-p input{font:inherit;padding:8px 10px;border:2px solid #1B1B3A;border-radius:10px;background:#fff;color:#1B1B3A}
+#cloud-p .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#cloud-p .st{font-size:.9rem;color:#4F5877}#cloud-p details{border-top:1px dashed #9aa;padding-top:8px}
+#cloud-b .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#bbb;vertical-align:middle}#cloud-b.on .dot{background:#21A366}#cloud-b.err .dot{background:#FF5A5F}
+#upd{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99;background:#1B1B3A;color:#fff;border-radius:14px;padding:10px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 20px #0004;font-weight:700}
+#upd button{background:#FFC83D;color:#1B1B3A;border:0;border-radius:10px;padding:6px 12px;font:inherit;cursor:pointer}`;
+document.head.appendChild(css);
+function mount() {
+  const bar = document.getElementById('new-b')?.parentElement;
+  if (!bar || document.getElementById('cloud-b')) return;
+  const b = document.createElement('button'); b.id = 'cloud-b'; b.type = 'button'; b.innerHTML = '<span class="dot"></span>Compte';
+  bar.insertBefore(b, document.getElementById('new-b'));
+  const p = document.createElement('div'); p.id = 'cloud-p'; p.hidden = true; p.style.cssText = 'max-width:1240px;margin:0 auto;padding:0 16px 14px';
+  document.getElementById('share-p').after(p);
+  b.onclick = () => { p.hidden = !p.hidden; render() };
+  p.addEventListener('click', onClick);
+  p.addEventListener('submit', e => e.preventDefault());
+  render();
+}
+function render() {
+  const b = document.getElementById('cloud-b'), p = document.getElementById('cloud-p');
+  if (!b) return;
+  b.classList.toggle('on', !!ses && /Synchronisé/.test(state.msg));
+  b.classList.toggle('err', /impossible|expirée/.test(state.msg));
+  if (p.hidden) return;
+  const when = state.when ? ' à ' + new Date(state.when).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+  const st = `<span class="st">${esc(state.busy ? 'Synchronisation…' : state.msg + (/^Synchronisé$/.test(state.msg) ? when : ''))}</span>`;
+  let h = '<div class="box"><div class="row" style="justify-content:space-between"><strong>Compte et synchronisation</strong><button type="button" data-a="close">Fermer</button></div>';
+  if (!configured()) {
+    h += `<p style="margin:0">Pour retrouver vos carnets sur tous vos appareils, reliez l'application à votre espace Supabase (voir le guide, étape 2).</p>
+    <form class="row" data-f="cfg"><label style="flex:1 1 260px">Adresse du projet<input name="url" placeholder="https://xxxx.supabase.co" autocomplete="off" value="${esc(cfg.url)}"></label>
+    <label style="flex:1 1 260px">Clé publique (anon / publishable)<input name="key" autocomplete="off" value="${esc(cfg.key)}"></label></form>
+    <div class="row"><button type="button" class="main" data-a="savecfg">Enregistrer</button>${st}</div>`;
+  } else if (!ses) {
+    h += `<form class="row" data-f="login"><label style="flex:1 1 220px">Adresse e-mail<input name="email" type="email" autocomplete="username"></label>
+    <label style="flex:1 1 220px">Mot de passe<input name="pw" type="password" autocomplete="current-password"></label></form>
+    <div class="row"><button type="button" class="main" data-a="login">Se connecter</button><button type="button" data-a="signup">Créer mon compte</button>${st}</div>`;
+  } else {
+    h += `<div class="row"><span>Connecté : <strong>${esc(ses.email || '')}</strong></span><button type="button" class="main" data-a="sync">Synchroniser maintenant</button><button type="button" data-a="logout">Se déconnecter</button></div><div class="row">${st}</div>`;
+  }
+  h += `<details><summary>Sauvegarde et réglages</summary><div class="row" style="margin-top:8px"><button type="button" data-a="export">Exporter mes carnets</button>
+  <button type="button" data-a="import">Importer une sauvegarde</button>${configured() ? '<button type="button" data-a="resetcfg">Changer de projet Supabase</button>' : ''}<span class="st">Version ${APP_VERSION}</span></div></details></div>`;
+  p.innerHTML = h;
+}
+const val = (f, n) => (document.querySelector(`#cloud-p form[data-f="${f}"] [name="${n}"]`)?.value || '').trim();
+async function onClick(e) {
+  const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+  const p = document.getElementById('cloud-p');
+  try {
+    if (a === 'close') { p.hidden = true; return }
+    if (a === 'savecfg') {
+      const url = val('cfg', 'url'), key = val('cfg', 'key');
+      if (!/^https?:\/\/[^\s/]+/.test(url) || key.length < 20) { status('Vérifiez l\'adresse (https://…supabase.co) et la clé.'); return }
+      cfg = { url, key }; ls.set(CFG, cfg); status('Projet enregistré. Connectez-vous ou créez votre compte.'); return;
+    }
+    if (a === 'resetcfg') { if (!confirm('Oublier le projet Supabase sur cet appareil ? Vos carnets restent enregistrés ici.')) return; cfg = { url: '', key: '' }; ls.del(CFG); ses = null; ls.del(SES); status(''); return }
+    if (a === 'login' || a === 'signup') {
+      const email = val('login', 'email'), password = document.querySelector('#cloud-p [name="pw"]').value;
+      if (!email || !password) { status('Indiquez votre adresse e-mail et votre mot de passe.'); return }
+      status(a === 'login' ? 'Connexion…' : 'Création du compte…');
+      if (a === 'signup') {
+        const j = await api('/auth/v1/signup', { method: 'POST', body: JSON.stringify({ email, password }) }, false);
+        if (j && j.access_token) { keep(j); status('Compte créé.'); sync(); return }
+        status('Compte créé : ouvrez le lien reçu par e-mail, puis revenez ici et touchez « Se connecter ».'); return;
+      }
+      keep(await api('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }, false));
+      status('Connecté.'); sync(); return;
+    }
+    if (a === 'sync') { sync(); return }
+    if (a === 'logout') { if (!confirm('Se déconnecter sur cet appareil ? Vos carnets restent enregistrés ici.')) return; ses = null; ls.del(SES); status('Déconnecté.'); return }
+    if (a === 'export') {
+      const out = {}; for (const k in docs) if (docs[k].d != null) out[k] = docs[k].d;
+      const blob = new Blob([JSON.stringify({ app: 'Travel & Trip', version: APP_VERSION, date: new Date().toISOString(), docs: out }, null, 1)], { type: 'application/json' });
+      const f = new File([blob], 'travel-trip-sauvegarde-' + new Date().toISOString().slice(0, 10) + '.json', { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], title: 'Sauvegarde Travel & Trip' }); return } catch (er) { if (er.name === 'AbortError') return } }
+      const u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = f.name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); return;
+    }
+    if (a === 'import') {
+      const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json,.json';
+      i.onchange = async () => {
+        try {
+          const j = JSON.parse(await i.files[0].text()); const src = j.docs || j; const ks = Object.keys(src).filter(k => /^[a-z]+\/[\w-]+$/i.test(k));
+          if (!ks.length) throw new Error('fichier non reconnu');
+          if (!confirm('Importer ' + ks.length + ' élément(s) ? Les carnets de même nom seront remplacés.')) return;
+          const now = Date.now(); ks.forEach(k => docs[k] = { d: src[k], u: now, x: 1 }); persist(); emit(ks); schedulePush(); status('Sauvegarde importée.');
+        } catch (er) { status('Import impossible : ' + er.message) }
+      };
+      i.click(); return;
+    }
+  } catch (er) { status(frFail(er.message)) }
+}
+
+/* ---------- partage : lien de cette application ---------- */
+function fixShare() {
+  const l = document.getElementById('share-l'); if (!l) return;
+  l.value = location.origin + location.pathname;
+  const m = document.querySelector('#share-p .meta'); if (m) m.textContent = 'Envoyez ce lien : sur iPhone, ouvrez-le dans Safari puis « Partager › Sur l\'écran d\'accueil » ; sur Android, menu ⋮ › « Installer l\'application ».';
+  const c = document.getElementById('share-c');
+  if (c && navigator.share) { const s = document.createElement('button'); s.type = 'button'; s.textContent = 'Envoyer…'; s.onclick = () => navigator.share({ title: 'Travel & Trip', url: l.value }).catch(() => {}); c.after(s) }
+}
+
+/* ---------- mises à jour de l'application ---------- */
+function offerUpdate(w) {
+  if (document.getElementById('upd')) return;
+  const d = document.createElement('div'); d.id = 'upd'; d.innerHTML = '<span>Nouvelle version disponible</span><button type="button">Mettre à jour</button>';
+  d.querySelector('button').onclick = () => w.postMessage('skip');
+  document.body.appendChild(d);
+}
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload() } });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+    reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(w) }) });
+    setInterval(() => reg.update().catch(() => {}), 30 * 60000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}) });
+  }).catch(() => {});
+}
+
+const start = () => { mount(); fixShare(); sync() };
+document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start();
+})();
