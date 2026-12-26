@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -52,13 +52,14 @@ const db = {
 };
 window.claude = { use: async n => n === 'db' ? db : null };
 
-/* premier lancement : carnet THAILANDE fourni avec l'application */
+/* carnets fournis avec l'application : ajoutés s'ils manquent (un carnet supprimé n'est pas remis) */
 const ready = (async () => {
-  if (!fresh) return;
   try {
     const seed = await (await fetch('seed.json', { cache: 'no-cache' })).json();
-    for (const p in seed) if (!docs[p]) docs[p] = { d: seed[p], u: 0, x: 1 };
-    persist(); emit(Object.keys(seed));
+    const added = [];
+    for (const p in seed) if (!docs[p]) { docs[p] = { d: seed[p], u: 0, x: 1 }; added.push(p) }
+    if (!added.length) return;
+    persist(); emit(added);
   } catch (e) {}
 })();
 
