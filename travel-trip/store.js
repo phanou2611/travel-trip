@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.6.0';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group', JOIN = 'tt-join';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));

@@ -87,7 +87,7 @@ L'application est aussi un site : ouvrez son adresse GitHub Pages dans Chrome, S
 Sur un ordinateur partagé, pensez à **Se déconnecter** en partant.
 
 ## Détente
-Le bouton **🌴 Détente** (en haut à droite) propose des mots croisés sur la Thaïlande, un quiz de 15 questions et des liens utiles (sites officiels).
+Le bouton **🌴 Détente** (en haut à droite) propose 5 grilles de mots croisés, 3 grilles de mots fléchés, 5 quiz de 15 questions, un petit dictionnaire français → thaï (écriture thaïe, prononciation, affichage en grand, écoute), des anecdotes pratiques et des liens utiles. Tout fonctionne sans internet, pratique dans l'avion.
 
 ## Qui a modifié un carnet ?
 En bas de chaque carnet : « Dernière modification par … , le … à … ».
