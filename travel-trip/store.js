@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -215,7 +215,11 @@ function render() {
   }
   h += `<details><summary>Sauvegarde et réglages</summary><div class="row" style="margin-top:8px"><button type="button" data-a="export">Exporter mes carnets</button>
   <button type="button" data-a="import">Importer une sauvegarde</button>${configured() ? '<button type="button" data-a="cfgfile">Fichier config.json pour vos proches</button><button type="button" data-a="resetcfg">Changer de projet Supabase</button>' : ''}<span class="st">Version ${APP_VERSION}</span></div></details></div>`;
+  // garder ce qui est en train d'être saisi (le panneau se redessine pendant la synchronisation)
+  const keepV = {}; let foc = null;
+  p.querySelectorAll('form[data-f] [name]').forEach(i => { const k = i.form.dataset.f + '/' + i.name; keepV[k] = i.value; if (i === document.activeElement) foc = { k, s: i.selectionStart, e: i.selectionEnd } });
   p.innerHTML = h;
+  p.querySelectorAll('form[data-f] [name]').forEach(i => { const k = i.form.dataset.f + '/' + i.name; if (keepV[k]) i.value = keepV[k]; if (foc && foc.k === k) { i.focus(); try { i.setSelectionRange(foc.s, foc.e) } catch (e) {} } });
 }
 function groupHtml() {
   let h = '<div class="grp"><strong>Groupe de voyage</strong>';
