@@ -1,4 +1,4 @@
--- Travel & Trip 1.2 : carnets personnels + groupes de voyage partagés.
+-- Travel & Trip 1.3 : carnets personnels + groupes de voyage partagés.
 -- À coller une fois dans Supabase › SQL Editor, puis « Run ». Peut être relancé sans risque.
 
 create extension if not exists pgcrypto;
@@ -31,6 +31,7 @@ create table if not exists public.tt_members (
   group_id  uuid not null references public.tt_groups(id) on delete cascade,
   user_id   uuid not null references auth.users(id) on delete cascade,
   email     text,
+  name      text,
   role      text not null default 'membre',
   joined_at timestamptz not null default now(),
   primary key (group_id, user_id)
@@ -83,7 +84,8 @@ declare g public.tt_groups;
 begin
   if auth.uid() is null then raise exception 'Connexion requise'; end if;
   insert into public.tt_groups (name, owner) values (coalesce(nullif(trim(p_name), ''), 'Notre voyage'), auth.uid()) returning * into g;
-  insert into public.tt_members (group_id, user_id, email, role) values (g.id, auth.uid(), auth.jwt() ->> 'email', 'créateur');
+  insert into public.tt_members (group_id, user_id, email, name, role)
+    values (g.id, auth.uid(), auth.jwt() ->> 'email', auth.jwt() -> 'user_metadata' ->> 'name', 'créateur');
   return next g;
 end $$;
 
@@ -95,10 +97,17 @@ begin
   if auth.uid() is null then raise exception 'Connexion requise'; end if;
   select * into g from public.tt_groups where code = upper(regexp_replace(coalesce(p_code, ''), '[^0-9A-Za-z]', '', 'g'));
   if not found then raise exception 'Code d''invitation inconnu'; end if;
-  insert into public.tt_members (group_id, user_id, email) values (g.id, auth.uid(), auth.jwt() ->> 'email')
+  insert into public.tt_members (group_id, user_id, email, name) values (g.id, auth.uid(), auth.jwt() ->> 'email', auth.jwt() -> 'user_metadata' ->> 'name')
     on conflict (group_id, user_id) do nothing;
   return next g;
 end $$;
+
+-- chacun peut mettre à jour son propre prénom dans ses groupes
+alter table public.tt_members add column if not exists name text;
+create or replace function public.tt_set_name(p_name text)
+returns void language sql security definer set search_path = public as $$
+  update public.tt_members set name = nullif(left(trim(p_name), 40), '') where user_id = auth.uid()
+$$;
 
 -- Nouveau code d'invitation (l'ancien ne marche plus)
 create or replace function public.tt_new_code(p_group uuid)
@@ -108,6 +117,6 @@ begin
   return query update public.tt_groups set code = upper(encode(gen_random_bytes(4), 'hex')) where id = p_group returning *;
 end $$;
 
-revoke all on function public.tt_create_group(text), public.tt_join_group(text), public.tt_new_code(uuid) from public, anon;
-grant execute on function public.tt_create_group(text), public.tt_join_group(text), public.tt_new_code(uuid) to authenticated;
+revoke all on function public.tt_create_group(text), public.tt_join_group(text), public.tt_new_code(uuid), public.tt_set_name(text) from public, anon;
+grant execute on function public.tt_create_group(text), public.tt_join_group(text), public.tt_new_code(uuid), public.tt_set_name(text) to authenticated;
 grant execute on function public.tt_is_member(uuid), public.tt_is_owner(uuid) to authenticated;

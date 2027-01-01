@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -78,7 +78,7 @@ const cfgReady = (async () => {
     if (/^https:\/\/[^\s/]+/.test(j.url || '') && (j.key || '').length >= 20) { cfg = { url: j.url, key: j.key, auto: 1 }; ls.set(CFG, cfg); render() }
   } catch (e) {}
 })();
-const base = () => cfg.url.replace(/\/+$/, '');
+const base = () => { try { return new URL(cfg.url).origin } catch (e) { return cfg.url.replace(/\/+$/, '') } }; // on ne garde que https://xxxx.supabase.co
 const configured = () => !!(cfg.url && cfg.key);
 async function api(path, opt = {}, auth = true) {
   const h = Object.assign({ apikey: cfg.key, 'Content-Type': 'application/json' }, opt.headers || {});
@@ -88,7 +88,7 @@ async function api(path, opt = {}, auth = true) {
   if (!r.ok) { const m = j && (j.msg || j.message || j.error_description || j.error) || ('Erreur ' + r.status); const er = new Error(m); er.status = r.status; throw er }
   return j;
 }
-function keep(j) { ses = { at: j.access_token, rt: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 - 60000, uid: j.user && j.user.id, email: j.user && j.user.email }; ls.set(SES, ses) }
+function keep(j) { const u = j.user || {}; ses = { at: j.access_token, rt: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 - 60000, uid: u.id, email: u.email, name: (u.user_metadata && u.user_metadata.name) || (ses && ses.uid === u.id && ses.name) || '' }; ls.set(SES, ses) }
 async function token() {
   if (!ses) return false;
   if (Date.now() < ses.exp) return true;
@@ -116,6 +116,7 @@ async function sync() {
           if (g && g.length) { grp = { id: g[0].id, name: g[0].name, code: g[0].code, owner: g[0].owner }; ls.set(GRP, grp) }
         }
       }
+      if (grp && ses.name && state.named !== ses.name) { state.named = ses.name; api('/rest/v1/rpc/tt_set_name', { method: 'POST', body: JSON.stringify({ p_name: ses.name }) }).catch(() => {}) }
       if (grp) {
         const g = await api('/rest/v1/tt_groups?id=eq.' + grp.id + '&select=id,name,code,owner');
         if (!g || !g.length) { grp = null; ls.del(GRP); state.members = null; state.note = 'Vous ne faites plus partie du groupe de voyage. Vos carnets restent sur cet appareil.'; status(state.note); return }
@@ -152,7 +153,8 @@ let memT = 0;
 async function loadMembers(force) {
   if (!grp || !ses || (!force && Date.now() - memT < 5000)) return;
   memT = Date.now();
-  try { state.members = await api('/rest/v1/tt_members?group_id=eq.' + grp.id + '&select=user_id,email,role,joined_at&order=joined_at'); render() } catch (e) {}
+  const q = f => api('/rest/v1/tt_members?group_id=eq.' + grp.id + '&select=' + f + '&order=joined_at');
+  try { state.members = await q('user_id,email,name,role,joined_at').catch(() => q('user_id,email,role,joined_at')); render() } catch (e) {}
 }
 function setGroup(g) {
   grp = { id: g.id, name: g.name, code: g.code, owner: g.owner }; ls.set(GRP, grp); state.members = null;
@@ -165,6 +167,7 @@ const inviteText = () => 'Rejoins notre carnet de voyage « ' + grp.name + ' » 
 setInterval(() => { if (document.visibilityState === 'visible') sync() }, 20000);
 addEventListener('focus', () => sync());
 addEventListener('online', () => sync());
+addEventListener('offline', () => render());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync() });
 
 /* ---------- interface « Compte & synchro » ---------- */
@@ -172,6 +175,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const css = document.createElement('style');
 css.textContent = `#cloud-p .box{background:#fff;color:#1B1B3A;border:2px solid #1B1B3A;border-radius:16px;padding:14px 16px;display:grid;gap:10px}
 #cloud-p label{display:grid;gap:4px;font-weight:700;font-size:.9rem}#cloud-p input{font:inherit;padding:8px 10px;border:2px solid #1B1B3A;border-radius:10px;background:#fff;color:#1B1B3A}
+#cloud-b{display:inline-flex;align-items:center;gap:7px;max-width:190px}header .look{font-size:0!important;gap:0!important}header .look select{font-size:15px}#cloud-b span.n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cloud-b i{flex:none;width:11px;height:11px;border-radius:50%;background:#B8BCC8;box-shadow:0 0 0 2px #fff,0 0 0 3px #B8BCC8}#cloud-b.on i{background:#21A366;box-shadow:0 0 0 2px #fff,0 0 0 3px #21A366}#cloud-b.warn i{background:#F5A623;box-shadow:0 0 0 2px #fff,0 0 0 3px #F5A623}
 #cloud-p .grp{border-top:1px dashed #9aa;padding-top:10px;display:grid;gap:8px}#cloud-p .code{font-family:ui-monospace,monospace;letter-spacing:.12em;font-size:1.05rem;background:#FFF3C4;padding:2px 8px;border-radius:8px}#cloud-p .mem{display:grid;gap:4px}#cloud-p em{color:#4F5877;font-style:normal;font-size:.85rem}
 #cloud-p .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#cloud-p .st{font-size:.9rem;color:#4F5877}#cloud-p details{border-top:1px dashed #9aa;padding-top:8px}
 #cloud-b .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#bbb;vertical-align:middle}#cloud-b.on .dot{background:#21A366}#cloud-b.err .dot{background:#FF5A5F}
@@ -181,8 +185,8 @@ document.head.appendChild(css);
 function mount() {
   const bar = document.getElementById('new-b')?.parentElement;
   if (!bar || document.getElementById('cloud-b')) return;
-  const b = document.createElement('button'); b.id = 'cloud-b'; b.type = 'button'; b.innerHTML = '<span class="dot"></span>Compte';
-  bar.insertBefore(b, document.getElementById('new-b'));
+  const b = document.createElement('button'); b.id = 'cloud-b'; b.type = 'button'; b.innerHTML = '<i></i><span class="n">Compte</span>';
+  bar.appendChild(b);   // tout à droite : qui est connecté sur cet appareil
   const p = document.createElement('div'); p.id = 'cloud-p'; p.hidden = true; p.style.cssText = 'max-width:1240px;margin:0 auto;padding:0 16px 14px';
   document.getElementById('share-p').after(p);
   b.onclick = () => { p.hidden = !p.hidden; render(); if (!p.hidden) loadMembers(true) };
@@ -193,8 +197,10 @@ function mount() {
 function render() {
   const b = document.getElementById('cloud-b'), p = document.getElementById('cloud-p');
   if (!b) return;
-  b.classList.toggle('on', !!ses && /Synchronisé/.test(state.msg));
-  b.classList.toggle('err', /impossible|expirée/.test(state.msg));
+  const bad = !navigator.onLine || /impossible|expirée|Hors ligne/.test(state.msg);
+  b.className = ses ? (bad ? 'warn' : 'on') : '';
+  b.querySelector('.n').textContent = ses ? (ses.name || (ses.email || '').split('@')[0]) : 'Compte';
+  b.title = ses ? (bad ? 'Connecté à son compte, mais hors ligne ou synchronisation en attente' : 'En ligne et connecté') + ' : ' + (ses.email || '') : 'Se connecter ou créer un compte';
   if (p.hidden) return;
   const when = state.when ? ' à ' + new Date(state.when).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
   const st = `<span class="st">${esc(state.busy ? 'Synchronisation…' : state.msg + (/^Synchronisé$/.test(state.msg) ? when : ''))}</span>`;
@@ -206,10 +212,12 @@ function render() {
     <div class="row"><button type="button" class="main" data-a="savecfg">Enregistrer</button>${st}</div>`;
   } else if (!ses) {
     h += `<form class="row" data-f="login"><label style="flex:1 1 220px">Adresse e-mail<input name="email" type="email" autocomplete="username"></label>
-    <label style="flex:1 1 220px">Mot de passe<input name="pw" type="password" autocomplete="current-password"></label></form>
+    <label style="flex:1 1 220px">Mot de passe<input name="pw" type="password" autocomplete="current-password"></label>
+    <label style="flex:1 1 220px">Votre prénom (pour créer un compte)<input name="name" autocomplete="given-name" maxlength="40"></label></form>
     <div class="row"><button type="button" class="main" data-a="login">Se connecter</button><button type="button" data-a="signup">Créer mon compte</button>${st}</div>`;
   } else {
     h += `<div class="row"><span>Connecté : <strong>${esc(ses.email || '')}</strong></span><button type="button" class="main" data-a="sync">Synchroniser maintenant</button><button type="button" data-a="logout">Se déconnecter</button></div><div class="row">${st}</div>`;
+    h += `<form class="row" data-f="me"><label style="flex:1 1 220px">Nom affiché en haut de l'écran<input name="name" maxlength="40" placeholder="Votre prénom" value="${esc(ses.name || '')}"></label></form><div class="row"><button type="button" data-a="savename">Enregistrer le nom</button></div>`;
     if (state.note) h += `<div class="row"><strong>${esc(state.note)}</strong><button type="button" data-a="nok">OK</button></div>`;
     h += groupHtml();
   }
@@ -234,7 +242,7 @@ function groupHtml() {
     h += `<div class="row"><span>Groupe : <strong>${esc(grp.name)}</strong></span></div>
     <div class="row"><span>Code d'invitation : <strong class="code">${esc(grp.code)}</strong></span><button type="button" data-a="gsend">Inviter…</button><button type="button" data-a="gcopy">Copier l'invitation</button>${owner ? '<button type="button" data-a="gcode">Nouveau code</button>' : ''}</div>`;
     const ms = state.members;
-    h += '<div class="mem">' + (ms ? ms.map(m => `<div class="row"><span>${esc(m.email || 'membre')}${m.user_id === grp.owner ? ' <em>(créateur)</em>' : ''}${m.user_id === (ses && ses.uid) ? ' <em>(vous)</em>' : ''}</span>${owner && m.user_id !== ses.uid ? `<button type="button" data-a="gkick" data-u="${esc(m.user_id)}" data-e="${esc(m.email || '')}">Retirer</button>` : ''}</div>`).join('') : '<span class="st">Chargement des membres…</span>') + '</div>';
+    h += '<div class="mem">' + (ms ? ms.map(m => `<div class="row"><span title="${esc(m.email || '')}"><strong>${esc(m.name || (m.email || 'membre').split('@')[0])}</strong> <em>${esc(m.email || '')}</em>${m.user_id === grp.owner ? ' <em>(créateur)</em>' : ''}${m.user_id === (ses && ses.uid) ? ' <em>(vous)</em>' : ''}</span>${owner && m.user_id !== ses.uid ? `<button type="button" data-a="gkick" data-u="${esc(m.user_id)}" data-e="${esc(m.email || '')}">Retirer</button>` : ''}</div>`).join('') : '<span class="st">Chargement des membres…</span>') + '</div>';
     h += `<div class="row">${owner ? '<button type="button" data-a="gdel">Supprimer le groupe</button>' : '<button type="button" data-a="gleave">Quitter le groupe</button>'}</div>`;
   }
   return h + '</div>';
@@ -248,7 +256,7 @@ async function onClick(e) {
     if (a === 'savecfg') {
       const url = val('cfg', 'url'), key = val('cfg', 'key');
       if (!/^https?:\/\/[^\s/]+/.test(url) || key.length < 20) { status('Vérifiez l\'adresse (https://…supabase.co) et la clé.'); return }
-      cfg = { url, key }; ls.set(CFG, cfg); status('Projet enregistré. Connectez-vous ou créez votre compte.'); return;
+      cfg = { url: (() => { try { return new URL(url).origin } catch (e) { return url } })(), key }; ls.set(CFG, cfg); status('Projet enregistré. Connectez-vous ou créez votre compte.'); return;
     }
     if (a === 'resetcfg') { if (!confirm('Oublier le projet Supabase sur cet appareil ? Vos carnets restent enregistrés ici.')) return; cfg = { url: '', key: '' }; ls.del(CFG); ses = null; ls.del(SES); grp = null; ls.del(GRP); status(''); return }
     if (a === 'login' || a === 'signup') {
@@ -256,7 +264,8 @@ async function onClick(e) {
       if (!email || !password) { status('Indiquez votre adresse e-mail et votre mot de passe.'); return }
       status(a === 'login' ? 'Connexion…' : 'Création du compte…');
       if (a === 'signup') {
-        const j = await api('/auth/v1/signup', { method: 'POST', body: JSON.stringify({ email, password }) }, false);
+        const name = val('login', 'name');
+        const j = await api('/auth/v1/signup', { method: 'POST', body: JSON.stringify({ email, password, data: name ? { name } : {} }) }, false);
         if (j && j.access_token) { keep(j); status('Compte créé.'); sync(); return }
         status('Compte créé : ouvrez le lien reçu par e-mail, puis revenez ici et touchez « Se connecter ».'); return;
       }
@@ -264,6 +273,13 @@ async function onClick(e) {
       status('Connecté.'); sync(); return;
     }
     if (a === 'sync') { sync(); return }
+    if (a === 'savename') {
+      const name = val('me', 'name'); if (!name) { status('Indiquez votre prénom.'); return }
+      await token(); const j = await api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ data: { name } }) });
+      ses.name = (j && j.user_metadata && j.user_metadata.name) || name; ls.set(SES, ses);
+      if (grp) { state.named = ses.name; await api('/rest/v1/rpc/tt_set_name', { method: 'POST', body: JSON.stringify({ p_name: name }) }).catch(() => {}); loadMembers(true) }
+      status('Nom enregistré.'); return;
+    }
     if (a === 'nok') { state.note = ''; render(); return }
     if (a === 'gcreate') {
       const name = val('gnew', 'name') || 'Notre voyage';
@@ -305,7 +321,7 @@ async function onClick(e) {
     }
     if (a === 'logout') { if (!confirm('Se déconnecter sur cet appareil ? Vos carnets restent enregistrés ici.')) return; ses = null; ls.del(SES); grp = null; ls.del(GRP); state.members = null; status('Déconnecté.'); return }
     if (a === 'cfgfile') {
-      const blob = new Blob([JSON.stringify({ url: cfg.url, key: cfg.key }, null, 1)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({ url: base(), key: cfg.key }, null, 1)], { type: 'application/json' });
       const f = new File([blob], 'config.json', { type: 'application/json' });
       if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], title: 'config.json' }); return } catch (er) { if (er.name === 'AbortError') return } }
       const u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = 'config.json'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
