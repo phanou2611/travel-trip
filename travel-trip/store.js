@@ -3,9 +3,9 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.1.2';
+const APP_VERSION = '1.2.0';
 window.TT_VERSION = APP_VERSION;
-const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session';
+const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch (e) { return d } },
@@ -66,7 +66,18 @@ const ready = (async () => {
 /* ---------- Supabase (synchronisation) ---------- */
 let cfg = ls.get(CFG, { url: '', key: '' });
 let ses = ls.get(SES, null); // {at, rt, exp, uid, email}
-let state = { msg: '', when: 0, busy: false };
+let grp = ls.get(GRP, null); // groupe de voyage : {id, name, code, owner}
+let state = { msg: '', when: 0, busy: false, members: null, note: '' };
+const shared = p => /^carnets\//.test(p);      // seuls les carnets sont partagés avec le groupe
+/* réglage fourni avec l'application (config.json) : vos proches n'ont rien à saisir */
+const cfgReady = (async () => {
+  if (cfg.url && cfg.key) return;
+  try {
+    const r = await fetch('config.json', { cache: 'no-cache' }); if (!r.ok) return;
+    const j = await r.json();
+    if (/^https:\/\/[^\s/]+/.test(j.url || '') && (j.key || '').length >= 20) { cfg = { url: j.url, key: j.key, auto: 1 }; ls.set(CFG, cfg); render() }
+  } catch (e) {}
+})();
 const base = () => cfg.url.replace(/\/+$/, '');
 const configured = () => !!(cfg.url && cfg.key);
 async function api(path, opt = {}, auth = true) {
@@ -84,43 +95,73 @@ async function token() {
   try { keep(await api('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: ses.rt }) }, false)); return true }
   catch (e) { if (e.status === 400 || e.status === 401) { ses = null; ls.del(SES) } return false }
 }
-const frFail = m => /invalid login/i.test(m) ? 'Adresse e-mail ou mot de passe incorrect.' : /not confirmed/i.test(m) ? 'Confirmez d\'abord votre adresse avec le lien reçu par e-mail.' : /already registered/i.test(m) ? 'Ce compte existe déjà : utilisez « Se connecter ».' : /password/i.test(m) && /6/.test(m) ? 'Le mot de passe doit faire au moins 6 caractères.' : /fetch|network/i.test(m) ? 'Pas de connexion internet.' : m;
+const frFail = m => /row-level security/i.test(m) ? 'Accès refusé : vous ne faites peut-être plus partie du groupe.' : /invalid login/i.test(m) ? 'Adresse e-mail ou mot de passe incorrect.' : /not confirmed/i.test(m) ? 'Confirmez d\'abord votre adresse avec le lien reçu par e-mail.' : /already registered/i.test(m) ? 'Ce compte existe déjà : utilisez « Se connecter ».' : /password/i.test(m) && /6/.test(m) ? 'Le mot de passe doit faire au moins 6 caractères.' : /fetch|network/i.test(m) ? 'Pas de connexion internet.' : m;
 
 let pushT = null, syncing = null;
 function schedulePush() { clearTimeout(pushT); pushT = setTimeout(sync, 1500) }
 async function sync() {
   if (syncing) return syncing;
   syncing = (async () => {
-    await ready;
+    await ready; await cfgReady;
     if (!configured() || !ses) { status(configured() ? 'Non connecté : vos carnets restent sur cet appareil.' : 'Enregistré sur cet appareil.'); return }
     if (!navigator.onLine) { status('Hors ligne : enregistré sur cet appareil, envoi dès le retour du réseau.'); return }
     state.busy = true; render();
     try {
       if (!await token()) { status('Session expirée : reconnectez-vous.'); return }
-      const rows = await api('/rest/v1/tt_docs?select=path,data,deleted,updated_at');
+      if (!grp && !state.gchecked) {            // nouvel appareil ou navigateur : on retrouve le groupe du compte
+        state.gchecked = true;
+        const m = await api('/rest/v1/tt_members?user_id=eq.' + ses.uid + '&select=group_id&order=joined_at');
+        if (m && m.length) {
+          const g = await api('/rest/v1/tt_groups?id=eq.' + m[0].group_id + '&select=id,name,code,owner');
+          if (g && g.length) { grp = { id: g[0].id, name: g[0].name, code: g[0].code, owner: g[0].owner }; ls.set(GRP, grp) }
+        }
+      }
+      if (grp) {
+        const g = await api('/rest/v1/tt_groups?id=eq.' + grp.id + '&select=id,name,code,owner');
+        if (!g || !g.length) { grp = null; ls.del(GRP); state.members = null; state.note = 'Vous ne faites plus partie du groupe de voyage. Vos carnets restent sur cet appareil.'; status(state.note); return }
+        Object.assign(grp, g[0]); ls.set(GRP, grp);
+      }
+      const T = grp ? 'tt_group_docs' : 'tt_docs';
+      const rows = await api('/rest/v1/' + T + '?select=path,data,deleted,updated_at' + (grp ? '&group_id=eq.' + grp.id : ''));
       const changed = [];
       const remote = {};
-      for (const r of rows || []) remote[r.path] = r;
+      for (const r of rows || []) if (!grp || shared(r.path)) remote[r.path] = r;
       for (const p in remote) {
         const r = remote[p], l = docs[p], ru = Number(r.updated_at) || 0;
         if (!l || ru > l.u || (ru === l.u && l.x)) { docs[p] = { d: r.deleted ? null : r.data, u: ru, x: 0 }; changed.push(p) }
       }
-      const up = Object.keys(docs).filter(p => docs[p].x && (!remote[p] || docs[p].u > (Number(remote[p].updated_at) || 0)));
-      Object.keys(docs).forEach(p => { if (docs[p].x && up.indexOf(p) < 0) docs[p].x = 0 });
+      const mine = p => !grp || shared(p);
+      const up = Object.keys(docs).filter(p => mine(p) && docs[p].x && (!remote[p] || docs[p].u > (Number(remote[p].updated_at) || 0)));
+      Object.keys(docs).forEach(p => { if (mine(p) && docs[p].x && up.indexOf(p) < 0) docs[p].x = 0 });
       if (up.length) {
-        await api('/rest/v1/tt_docs?on_conflict=user_id,path', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-          body: JSON.stringify(up.map(p => ({ user_id: ses.uid, path: p, data: docs[p].d, deleted: docs[p].d == null, updated_at: docs[p].u }))) });
+        await api('/rest/v1/' + T + '?on_conflict=' + (grp ? 'group_id' : 'user_id') + ',path', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(up.map(p => Object.assign(grp ? { group_id: grp.id } : { user_id: ses.uid }, { path: p, data: docs[p].d, deleted: docs[p].d == null, updated_at: docs[p].u }))) });
         up.forEach(p => { if (docs[p]) docs[p].x = 0 });
       }
       persist();
       if (changed.length) emit(changed);
-      state.when = Date.now(); status('Synchronisé');
+      state.when = Date.now(); status(grp ? 'Synchronisé avec le groupe' : 'Synchronisé');
+      if (grp && !document.getElementById('cloud-p')?.hidden) loadMembers();
     } catch (e) { status('Synchronisation impossible : ' + frFail(e.message)) }
     finally { state.busy = false; render() }
   })();
   try { await syncing } finally { syncing = null }
 }
 function status(m) { state.msg = m; render() }
+let memT = 0;
+async function loadMembers(force) {
+  if (!grp || !ses || (!force && Date.now() - memT < 5000)) return;
+  memT = Date.now();
+  try { state.members = await api('/rest/v1/tt_members?group_id=eq.' + grp.id + '&select=user_id,email,role,joined_at&order=joined_at'); render() } catch (e) {}
+}
+function setGroup(g) {
+  grp = { id: g.id, name: g.name, code: g.code, owner: g.owner }; ls.set(GRP, grp); state.members = null;
+  // les carnets de cet appareil partent vers le groupe s'ils sont plus récents que ceux du groupe
+  Object.keys(docs).forEach(p => { if (shared(p) && docs[p].d != null) docs[p].x = 1 });
+  persist(); loadMembers(true); sync();
+}
+const appLink = () => location.origin + location.pathname;
+const inviteText = () => 'Rejoins notre carnet de voyage « ' + grp.name + ' » sur Travel & Trip :\n1. Ouvre ' + appLink() + ' et installe l\'application (iPhone : Safari › Partager › Sur l\'écran d\'accueil ; Android : menu ⋮ › Installer).\n2. Dans l\'application, touche « Compte » et crée ton compte.\n3. Touche « Rejoindre un groupe » et saisis le code : ' + grp.code;
 setInterval(() => { if (document.visibilityState === 'visible') sync() }, 20000);
 addEventListener('focus', () => sync());
 addEventListener('online', () => sync());
@@ -131,6 +172,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const css = document.createElement('style');
 css.textContent = `#cloud-p .box{background:#fff;color:#1B1B3A;border:2px solid #1B1B3A;border-radius:16px;padding:14px 16px;display:grid;gap:10px}
 #cloud-p label{display:grid;gap:4px;font-weight:700;font-size:.9rem}#cloud-p input{font:inherit;padding:8px 10px;border:2px solid #1B1B3A;border-radius:10px;background:#fff;color:#1B1B3A}
+#cloud-p .grp{border-top:1px dashed #9aa;padding-top:10px;display:grid;gap:8px}#cloud-p .code{font-family:ui-monospace,monospace;letter-spacing:.12em;font-size:1.05rem;background:#FFF3C4;padding:2px 8px;border-radius:8px}#cloud-p .mem{display:grid;gap:4px}#cloud-p em{color:#4F5877;font-style:normal;font-size:.85rem}
 #cloud-p .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#cloud-p .st{font-size:.9rem;color:#4F5877}#cloud-p details{border-top:1px dashed #9aa;padding-top:8px}
 #cloud-b .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#bbb;vertical-align:middle}#cloud-b.on .dot{background:#21A366}#cloud-b.err .dot{background:#FF5A5F}
 #upd{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99;background:#1B1B3A;color:#fff;border-radius:14px;padding:10px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 20px #0004;font-weight:700}
@@ -143,7 +185,7 @@ function mount() {
   bar.insertBefore(b, document.getElementById('new-b'));
   const p = document.createElement('div'); p.id = 'cloud-p'; p.hidden = true; p.style.cssText = 'max-width:1240px;margin:0 auto;padding:0 16px 14px';
   document.getElementById('share-p').after(p);
-  b.onclick = () => { p.hidden = !p.hidden; render() };
+  b.onclick = () => { p.hidden = !p.hidden; render(); if (!p.hidden) loadMembers(true) };
   p.addEventListener('click', onClick);
   p.addEventListener('submit', e => e.preventDefault());
   render();
@@ -168,10 +210,30 @@ function render() {
     <div class="row"><button type="button" class="main" data-a="login">Se connecter</button><button type="button" data-a="signup">Créer mon compte</button>${st}</div>`;
   } else {
     h += `<div class="row"><span>Connecté : <strong>${esc(ses.email || '')}</strong></span><button type="button" class="main" data-a="sync">Synchroniser maintenant</button><button type="button" data-a="logout">Se déconnecter</button></div><div class="row">${st}</div>`;
+    if (state.note) h += `<div class="row"><strong>${esc(state.note)}</strong><button type="button" data-a="nok">OK</button></div>`;
+    h += groupHtml();
   }
   h += `<details><summary>Sauvegarde et réglages</summary><div class="row" style="margin-top:8px"><button type="button" data-a="export">Exporter mes carnets</button>
-  <button type="button" data-a="import">Importer une sauvegarde</button>${configured() ? '<button type="button" data-a="resetcfg">Changer de projet Supabase</button>' : ''}<span class="st">Version ${APP_VERSION}</span></div></details></div>`;
+  <button type="button" data-a="import">Importer une sauvegarde</button>${configured() ? '<button type="button" data-a="cfgfile">Fichier config.json pour vos proches</button><button type="button" data-a="resetcfg">Changer de projet Supabase</button>' : ''}<span class="st">Version ${APP_VERSION}</span></div></details></div>`;
   p.innerHTML = h;
+}
+function groupHtml() {
+  let h = '<div class="grp"><strong>Groupe de voyage</strong>';
+  if (!grp) {
+    h += `<p class="st" style="margin:0">Partagez vos carnets avec vos proches : chacun peut les consulter et les compléter, et tout le monde reçoit les changements.</p>
+    <form class="row" data-f="gnew"><label style="flex:1 1 220px">Nom du groupe<input name="name" placeholder="Thaïlande 2027" autocomplete="off"></label></form>
+    <div class="row"><button type="button" class="main" data-a="gcreate">Créer un groupe</button></div>
+    <form class="row" data-f="gjoin"><label style="flex:1 1 220px">Code d'invitation reçu<input name="code" placeholder="ex. 7F3A9C21" autocomplete="off" autocapitalize="characters"></label></form>
+    <div class="row"><button type="button" data-a="gjoin">Rejoindre un groupe</button></div>`;
+  } else {
+    const owner = ses && grp.owner === ses.uid;
+    h += `<div class="row"><span>Groupe : <strong>${esc(grp.name)}</strong></span></div>
+    <div class="row"><span>Code d'invitation : <strong class="code">${esc(grp.code)}</strong></span><button type="button" data-a="gsend">Inviter…</button><button type="button" data-a="gcopy">Copier l'invitation</button>${owner ? '<button type="button" data-a="gcode">Nouveau code</button>' : ''}</div>`;
+    const ms = state.members;
+    h += '<div class="mem">' + (ms ? ms.map(m => `<div class="row"><span>${esc(m.email || 'membre')}${m.user_id === grp.owner ? ' <em>(créateur)</em>' : ''}${m.user_id === (ses && ses.uid) ? ' <em>(vous)</em>' : ''}</span>${owner && m.user_id !== ses.uid ? `<button type="button" data-a="gkick" data-u="${esc(m.user_id)}" data-e="${esc(m.email || '')}">Retirer</button>` : ''}</div>`).join('') : '<span class="st">Chargement des membres…</span>') + '</div>';
+    h += `<div class="row">${owner ? '<button type="button" data-a="gdel">Supprimer le groupe</button>' : '<button type="button" data-a="gleave">Quitter le groupe</button>'}</div>`;
+  }
+  return h + '</div>';
 }
 const val = (f, n) => (document.querySelector(`#cloud-p form[data-f="${f}"] [name="${n}"]`)?.value || '').trim();
 async function onClick(e) {
@@ -184,7 +246,7 @@ async function onClick(e) {
       if (!/^https?:\/\/[^\s/]+/.test(url) || key.length < 20) { status('Vérifiez l\'adresse (https://…supabase.co) et la clé.'); return }
       cfg = { url, key }; ls.set(CFG, cfg); status('Projet enregistré. Connectez-vous ou créez votre compte.'); return;
     }
-    if (a === 'resetcfg') { if (!confirm('Oublier le projet Supabase sur cet appareil ? Vos carnets restent enregistrés ici.')) return; cfg = { url: '', key: '' }; ls.del(CFG); ses = null; ls.del(SES); status(''); return }
+    if (a === 'resetcfg') { if (!confirm('Oublier le projet Supabase sur cet appareil ? Vos carnets restent enregistrés ici.')) return; cfg = { url: '', key: '' }; ls.del(CFG); ses = null; ls.del(SES); grp = null; ls.del(GRP); status(''); return }
     if (a === 'login' || a === 'signup') {
       const email = val('login', 'email'), password = document.querySelector('#cloud-p [name="pw"]').value;
       if (!email || !password) { status('Indiquez votre adresse e-mail et votre mot de passe.'); return }
@@ -194,11 +256,57 @@ async function onClick(e) {
         if (j && j.access_token) { keep(j); status('Compte créé.'); sync(); return }
         status('Compte créé : ouvrez le lien reçu par e-mail, puis revenez ici et touchez « Se connecter ».'); return;
       }
-      keep(await api('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }, false));
+      keep(await api('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }, false)); state.gchecked = false;
       status('Connecté.'); sync(); return;
     }
     if (a === 'sync') { sync(); return }
-    if (a === 'logout') { if (!confirm('Se déconnecter sur cet appareil ? Vos carnets restent enregistrés ici.')) return; ses = null; ls.del(SES); status('Déconnecté.'); return }
+    if (a === 'nok') { state.note = ''; render(); return }
+    if (a === 'gcreate') {
+      const name = val('gnew', 'name') || 'Notre voyage';
+      if (!confirm('Créer le groupe « ' + name + ' » ? Les carnets de cet appareil y seront partagés.')) return;
+      status('Création du groupe…'); await token();
+      const j = await api('/rest/v1/rpc/tt_create_group', { method: 'POST', body: JSON.stringify({ p_name: name }) });
+      setGroup(j[0]); status('Groupe créé : envoyez le code d\'invitation à vos proches.'); return;
+    }
+    if (a === 'gjoin') {
+      const code = val('gjoin', 'code').replace(/[^0-9a-z]/gi, '').toUpperCase();
+      if (code.length < 6) { status('Saisissez le code d\'invitation reçu (8 caractères).'); return }
+      if (!confirm('Rejoindre ce groupe ? Vous verrez ses carnets, et les carnets de cet appareil y seront aussi partagés.')) return;
+      status('Connexion au groupe…'); await token();
+      const j = await api('/rest/v1/rpc/tt_join_group', { method: 'POST', body: JSON.stringify({ p_code: code }) });
+      setGroup(j[0]); status('Bienvenue dans le groupe « ' + j[0].name + ' ».'); return;
+    }
+    if (a === 'gcopy') { try { await navigator.clipboard.writeText(inviteText()); status('Invitation copiée : collez-la dans un message.') } catch (er) { prompt('Copiez cette invitation :', inviteText()) } return }
+    if (a === 'gsend') { if (navigator.share) { navigator.share({ title: 'Travel & Trip', text: inviteText() }).catch(() => {}) } else { try { await navigator.clipboard.writeText(inviteText()); status('Invitation copiée : collez-la dans un message.') } catch (er) { prompt('Copiez cette invitation :', inviteText()) } } return }
+    if (a === 'gcode') {
+      if (!confirm('Créer un nouveau code ? L\'ancien ne marchera plus (les membres actuels restent dans le groupe).')) return;
+      await token(); const j = await api('/rest/v1/rpc/tt_new_code', { method: 'POST', body: JSON.stringify({ p_group: grp.id }) });
+      grp.code = j[0].code; ls.set(GRP, grp); status('Nouveau code créé.'); return;
+    }
+    if (a === 'gkick') {
+      const b = e.target.closest('[data-u]');
+      if (!confirm('Retirer ' + (b.dataset.e || 'ce membre') + ' du groupe ? Il ne verra plus les carnets du groupe.')) return;
+      await token(); await api('/rest/v1/tt_members?group_id=eq.' + grp.id + '&user_id=eq.' + encodeURIComponent(b.dataset.u), { method: 'DELETE' });
+      loadMembers(true); status('Membre retiré.'); return;
+    }
+    if (a === 'gleave') {
+      if (!confirm('Quitter le groupe « ' + grp.name + ' » ? Les carnets restent sur cet appareil, mais vous ne recevrez plus les changements.')) return;
+      await token(); await api('/rest/v1/tt_members?group_id=eq.' + grp.id + '&user_id=eq.' + ses.uid, { method: 'DELETE' });
+      grp = null; ls.del(GRP); state.members = null; status('Vous avez quitté le groupe.'); sync(); return;
+    }
+    if (a === 'gdel') {
+      if (!confirm('Supprimer le groupe « ' + grp.name + ' » pour tout le monde ? Les carnets partagés seront effacés en ligne ; chacun garde la copie de son appareil. Cette action est définitive.')) return;
+      await token(); await api('/rest/v1/tt_groups?id=eq.' + grp.id, { method: 'DELETE' });
+      grp = null; ls.del(GRP); state.members = null; status('Groupe supprimé. Vos carnets restent sur cet appareil.'); sync(); return;
+    }
+    if (a === 'logout') { if (!confirm('Se déconnecter sur cet appareil ? Vos carnets restent enregistrés ici.')) return; ses = null; ls.del(SES); grp = null; ls.del(GRP); state.members = null; status('Déconnecté.'); return }
+    if (a === 'cfgfile') {
+      const blob = new Blob([JSON.stringify({ url: cfg.url, key: cfg.key }, null, 1)], { type: 'application/json' });
+      const f = new File([blob], 'config.json', { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], title: 'config.json' }); return } catch (er) { if (er.name === 'AbortError') return } }
+      const u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = 'config.json'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000);
+      status('Déposez config.json dans le dossier travel-trip sur GitHub : vos proches n\'auront plus à saisir l\'adresse ni la clé.'); return;
+    }
     if (a === 'export') {
       const out = {}; for (const k in docs) if (docs[k].d != null) out[k] = docs[k].d;
       const blob = new Blob([JSON.stringify({ app: 'Travel & Trip', version: APP_VERSION, date: new Date().toISOString(), docs: out }, null, 1)], { type: 'application/json' });
