@@ -1,7 +1,7 @@
 /* Travel & Trip — service worker. Changez VERSION à chaque nouvelle version. */
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const CACHE = 'tt-' + VERSION;
-const SHELL = ['./', 'index.html', 'store.js', 'seed.json', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const SHELL = ['./', 'index.html', 'store.js', 'detente.js', 'seed.json', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))) });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k.startsWith('tt-')).map(k => caches.delete(k)))).then(() => self.clients.claim())) });
 self.addEventListener('message', e => { if (e.data === 'skip') self.skipWaiting() });

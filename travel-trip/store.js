@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group', JOIN = 'tt-join';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -32,7 +32,10 @@ function emit(paths) {
   paths.forEach(p => { (docL[p] || new Set()).forEach(f => { try { f(snapDoc(p)) } catch (e) {} }); cols.add(colOf(p)) });
   cols.forEach(c => (colL[c] || new Set()).forEach(f => { try { f(snapCol(c)) } catch (e) {} }));
 }
-function put(p, d) { docs[p] = { d: clone(d), u: Date.now(), x: 1 }; persist(); emit([p]); schedulePush() }
+function put(p, d) {
+  // qui a modifié un carnet, et quand (affiché en bas du carnet)
+  if (d && typeof d === 'object' && /^carnets\//.test(p) && ses) { d = Object.assign({}, d, { _by: ses.name || (ses.email || '').split('@')[0], _at: Date.now() }) }
+  docs[p] = { d: clone(d), u: Date.now(), x: 1 }; persist(); emit([p]); schedulePush() }
 const db = {
   doc(p) {
     return {
@@ -184,6 +187,7 @@ const css = document.createElement('style');
 css.textContent = `#cloud-p .box{background:#fff;color:#1B1B3A;border:2px solid #1B1B3A;border-radius:16px;padding:14px 16px;display:grid;gap:10px}
 #cloud-p label{display:grid;gap:4px;font-weight:700;font-size:.9rem}#cloud-p input{font:inherit;padding:8px 10px;border:2px solid #1B1B3A;border-radius:10px;background:#fff;color:#1B1B3A}
 #cloud-b{display:inline-flex;align-items:center;gap:7px;max-width:190px}header .look{font-size:0!important;gap:0!important}header .look select{font-size:15px}#cloud-b span.n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cloud-b i{flex:none;width:11px;height:11px;border-radius:50%;background:#B8BCC8;box-shadow:0 0 0 2px #fff,0 0 0 3px #B8BCC8}#cloud-b.on i{background:#21A366;box-shadow:0 0 0 2px #fff,0 0 0 3px #21A366}#cloud-b.warn i{background:#F5A623;box-shadow:0 0 0 2px #fff,0 0 0 3px #F5A623}
+@media(min-width:641px){.tt-bar{gap:5px!important}.tt-bar>button{padding-left:10px!important;padding-right:10px!important}#cloud-b{max-width:150px}}
 #cloud-p .grp{border-top:1px dashed #9aa;padding-top:10px;display:grid;gap:8px}#cloud-p .code{font-family:ui-monospace,monospace;letter-spacing:.12em;font-size:1.05rem;background:#FFF3C4;padding:2px 8px;border-radius:8px}#cloud-p .mem{display:grid;gap:4px}#cloud-p em{color:#4F5877;font-style:normal;font-size:.85rem}
 #cloud-p .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#cloud-p .st{font-size:.9rem;color:#4F5877}#cloud-p details{border-top:1px dashed #9aa;padding-top:8px}
 #cloud-b .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#bbb;vertical-align:middle}#cloud-b.on .dot{background:#21A366}#cloud-b.err .dot{background:#FF5A5F}
@@ -193,11 +197,12 @@ document.head.appendChild(css);
 function mount() {
   const bar = document.getElementById('new-b')?.parentElement;
   if (!bar || document.getElementById('cloud-b')) return;
+  bar.classList.add('tt-bar');
   const b = document.createElement('button'); b.id = 'cloud-b'; b.type = 'button'; b.innerHTML = '<i></i><span class="n">Compte</span>';
   bar.appendChild(b);   // tout à droite : qui est connecté sur cet appareil
   const p = document.createElement('div'); p.id = 'cloud-p'; p.hidden = true; p.style.cssText = 'max-width:1240px;margin:0 auto;padding:0 16px 14px';
   document.getElementById('share-p').after(p);
-  b.onclick = () => { p.hidden = !p.hidden; render(); if (!p.hidden) loadMembers(true) };
+  b.onclick = () => { p.hidden = !p.hidden; render(); if (!p.hidden) { loadMembers(true); const r = document.getElementById('relax-p'); if (r) r.hidden = true } };
   p.addEventListener('click', onClick);
   p.addEventListener('submit', e => e.preventDefault());
   render();
@@ -232,7 +237,8 @@ function render() {
     h += groupHtml();
   }
   h += `<details><summary>Sauvegarde et réglages</summary><div class="row" style="margin-top:8px"><button type="button" data-a="export">Exporter mes carnets</button>
-  <button type="button" data-a="import">Importer une sauvegarde</button>${configured() ? '<button type="button" data-a="cfgfile">Fichier config.json pour vos proches</button><button type="button" data-a="resetcfg">Changer de projet Supabase</button>' : ''}<span class="st">Version ${APP_VERSION}</span></div></details></div>`;
+  <button type="button" data-a="import">Importer une sauvegarde</button>${configured() ? '<button type="button" data-a="cfgfile">Fichier config.json pour vos proches</button><button type="button" data-a="resetcfg">Changer de projet Supabase</button>' : ''}</div></details>
+  <div class="row"><span class="st">Travel & Trip · version <b>${APP_VERSION}</b></span><button type="button" data-a="chkupd">Vérifier les mises à jour</button></div></div>`;
   // garder ce qui est en train d'être saisi (le panneau se redessine pendant la synchronisation)
   const keepV = {}; let foc = null;
   p.querySelectorAll('form[data-f] [name]').forEach(i => { const k = i.form.dataset.f + '/' + i.name; keepV[k] = i.value; if (i === document.activeElement) foc = { k, s: i.selectionStart, e: i.selectionEnd } });
@@ -284,6 +290,20 @@ async function onClick(e) {
       status('Connecté.'); sync(); return;
     }
     if (a === 'sync') { sync(); return }
+    if (a === 'chkupd') {
+      if (!('serviceWorker' in navigator)) { status('Mise à jour automatique non disponible sur ce navigateur : rechargez la page.'); return }
+      status('Recherche d\'une nouvelle version…');
+      try {
+        const reg = await navigator.serviceWorker.getRegistration(); if (!reg) { location.reload(); return }
+        await reg.update();
+        let w = reg.waiting || reg.installing;
+        for (let t = 0; !reg.waiting && w && t < 40; t++) await new Promise(r => setTimeout(r, 250));
+        w = reg.waiting;
+        if (w) { if (confirm('Une nouvelle version est disponible. Mettre à jour maintenant ? (vos carnets sont conservés)')) w.postMessage('skip'); else status('Nouvelle version prête : touchez « Mettre à jour » dans le bandeau quand vous voulez.'); }
+        else status('Vous avez la dernière version (' + APP_VERSION + ').');
+      } catch (er) { status('Vérification impossible pour le moment (hors ligne ?).') }
+      return;
+    }
     if (a === 'savename') {
       const name = val('me', 'name'); if (!name) { status('Indiquez votre prénom.'); return }
       await token(); const j = await api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ data: { name } }) });

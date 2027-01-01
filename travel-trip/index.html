@@ -14,6 +14,7 @@
 <meta name="apple-mobile-web-app-title" content="Travel & Trip">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script src="store.js"></script>
+<script src="detente.js" defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
 <style>
@@ -262,6 +263,8 @@ function barBg(t,tg,mx){
   const a=tg?Math.min(100,tg/t*100):100,b=mx?Math.min(100,mx/t*100):100;
   return `linear-gradient(to right,${G} 0 ${a}%,${O} ${a}% ${Math.max(a,b)}%,${R} ${Math.max(a,b)}% 100%)`;
 }
+function byline(c){if(!c._at)return'';const d=new Date(c._at);if(isNaN(d))return'';
+  return `<p class="byline">Dernière modification${c._by?` par <b>${esc(c._by)}</b>`:''}, le ${d.toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'})} à ${d.getHours()} h ${String(d.getMinutes()).padStart(2,'0')}</p>`}
 function renderCarnet(){
   const c=carnets[cur];if(!c)return renderHome();
   const t=total(c),tg=Number(c.budgetTarget)||0,mx=Number(c.budgetMax)||0,scale=Math.max(t,mx,tg,1)*1.12;
@@ -270,7 +273,7 @@ function renderCarnet(){
   <div class="tickrow">${tg?`<span class="tv" style="left:${tg/scale*100}%">Visé<br><b>${eur(tg)}</b></span>`:''}${mx?`<span class="tm" style="left:${mx/scale*100}%">Maximum<br><b>${eur(mx)}</b></span>`:''}</div><p class="mlab"><span>Le curseur montre le budget estimé : <b>${eur(t)}</b>${tg?(t<=tg?', dans le budget visé':(!mx||t<=mx)?', entre le visé et le maximum':', au-dessus du maximum de '+eur(t-mx)):''}</span></p></div>`:''}</div>
   <div class="tabs scroll" role="tablist">${TABS.map(([k,l])=>`<button role="tab" data-tab="${k}" aria-selected="${tab===k}">${l}</button>`).join('')}</div>
   <div class="save" id="save"></div>
-  <section class="panel" id="panel">${panels[tab](c)}</section>`;
+  <section class="panel" id="panel">${panels[tab](c)}</section>${byline(c)}`;
   fitAll();
   if(tab==='iti'&&itiMode==='map'){mapAspect();drawMap(c)}
 }
@@ -892,6 +895,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&picked){picked=null;clearMar
   #fx-p{top:64px;right:8px;width:calc(100vw - 16px)}
   #cloud-p,#share-p{padding-left:12px!important;padding-right:12px!important}
 }
+.byline{margin:14px 4px 0;font-size:.9rem;color:#4F5877;text-align:right}.byline b{color:inherit}
 </style>
 <div id="fx-p" hidden role="dialog" aria-labelledby="fx-h">
   <button id="fx-x" aria-label="Fermer le convertisseur">×</button>

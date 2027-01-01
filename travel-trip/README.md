@@ -86,6 +86,13 @@ Chacun a son propre compte (son e-mail et son mot de passe), et tout le monde vo
 L'application est aussi un site : ouvrez son adresse GitHub Pages dans Chrome, Safari, Edge ou Firefox. Touchez **Compte**, puis **Se connecter** avec le même e-mail et le même mot de passe que sur le téléphone : vos carnets et votre groupe de voyage apparaissent tout seuls, avec les mêmes possibilités.
 Sur un ordinateur partagé, pensez à **Se déconnecter** en partant.
 
+## Détente
+Le bouton **🌴 Détente** (en haut à droite) propose des mots croisés sur la Thaïlande, un quiz de 15 questions et des liens utiles (sites officiels).
+
+## Qui a modifié un carnet ?
+En bas de chaque carnet : « Dernière modification par … , le … à … ».
+Le bouton **Vérifier les mises à jour** (dans Compte) force la recherche d'une nouvelle version.
+
 ## Les mises à jour
 
 - Chaque nouvelle version arrive par le dépôt GitHub : soit je la publie moi-même (si GitHub est relié à Claude), soit vous remplacez les fichiers par ceux que je vous envoie.
