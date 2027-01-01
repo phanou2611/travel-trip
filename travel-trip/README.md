@@ -72,8 +72,8 @@ Chacun a son propre compte (son e-mail et son mot de passe), et tout le monde vo
 
 **Vos proches**
 1. Ils ouvrent le lien et installent l'application.
-2. **Compte › Créer mon compte**, puis ils ouvrent le lien de confirmation reçu par e-mail et touchent **Se connecter**.
-3. **Rejoindre un groupe** avec le code reçu.
+2. **Compte** : ils remplissent leur e-mail, un mot de passe, leur prénom et le **code d'invitation**, puis **Créer mon compte**.
+3. Ils ouvrent le lien de confirmation reçu par e-mail, reviennent dans l'application et touchent **Se connecter** : ils rejoignent le groupe automatiquement.
 
 **Bon à savoir**
 - Les changements arrivent chez les autres en moins d'une minute (ou tout de suite avec « Synchroniser maintenant »).

@@ -3,9 +3,9 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 window.TT_VERSION = APP_VERSION;
-const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group';
+const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group', JOIN = 'tt-join';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch (e) { return d } },
@@ -66,7 +66,8 @@ const ready = (async () => {
 /* ---------- Supabase (synchronisation) ---------- */
 let cfg = ls.get(CFG, { url: '', key: '' });
 let ses = ls.get(SES, null); // {at, rt, exp, uid, email}
-let grp = ls.get(GRP, null); // groupe de voyage : {id, name, code, owner}
+let grp = ls.get(GRP, null);
+try { const c = new URLSearchParams(location.search).get('code'); if (c) { ls.set(JOIN, c.replace(/[^0-9a-z]/gi, '').toUpperCase()); history.replaceState(null, '', location.pathname) } } catch (e) {} // groupe de voyage : {id, name, code, owner}
 let state = { msg: '', when: 0, busy: false, members: null, note: '' };
 const shared = p => /^carnets\//.test(p);      // seuls les carnets sont partagés avec le groupe
 /* réglage fourni avec l'application (config.json) : vos proches n'ont rien à saisir */
@@ -108,6 +109,11 @@ async function sync() {
     state.busy = true; render();
     try {
       if (!await token()) { status('Session expirée : reconnectez-vous.'); return }
+      const pend = ls.get(JOIN, '');
+      if (!grp && pend) {
+        try { const j = await api('/rest/v1/rpc/tt_join_group', { method: 'POST', body: JSON.stringify({ p_code: pend }) }); ls.del(JOIN); state.gchecked = true; setGroup(j[0]); state.note = 'Bienvenue dans le groupe « ' + j[0].name + ' » !'; return }
+        catch (e) { ls.del(JOIN); state.note = 'Le code d\'invitation ' + pend + ' n\'a pas fonctionné : vérifiez-le et saisissez-le dans « Rejoindre un groupe ».' }
+      }
       if (!grp && !state.gchecked) {            // nouvel appareil ou navigateur : on retrouve le groupe du compte
         state.gchecked = true;
         const m = await api('/rest/v1/tt_members?user_id=eq.' + ses.uid + '&select=group_id&order=joined_at');
@@ -160,10 +166,12 @@ function setGroup(g) {
   grp = { id: g.id, name: g.name, code: g.code, owner: g.owner }; ls.set(GRP, grp); state.members = null;
   // les carnets de cet appareil partent vers le groupe s'ils sont plus récents que ceux du groupe
   Object.keys(docs).forEach(p => { if (shared(p) && docs[p].d != null) docs[p].x = 1 });
-  persist(); loadMembers(true); sync();
+  persist();
+  const nm = ses && ses.name ? api('/rest/v1/rpc/tt_set_name', { method: 'POST', body: JSON.stringify({ p_name: ses.name }) }).catch(() => {}) : Promise.resolve();
+  state.named = ses && ses.name; nm.then(() => loadMembers(true)); setTimeout(sync, 50);
 }
 const appLink = () => location.origin + location.pathname;
-const inviteText = () => 'Rejoins notre carnet de voyage « ' + grp.name + ' » sur Travel & Trip :\n1. Ouvre ' + appLink() + ' et installe l\'application (iPhone : Safari › Partager › Sur l\'écran d\'accueil ; Android : menu ⋮ › Installer).\n2. Dans l\'application, touche « Compte » et crée ton compte.\n3. Touche « Rejoindre un groupe » et saisis le code : ' + grp.code;
+const inviteText = () => 'Rejoins notre carnet de voyage « ' + grp.name + ' » sur Travel & Trip :\n1. Ouvre ' + appLink() + '?code=' + grp.code + ' et installe l\'application (iPhone : Safari › Partager › Sur l\'écran d\'accueil ; Android : menu ⋮ › Installer).\n2. Dans l\'application, touche « Compte » : remplis ton e-mail, un mot de passe, ton prénom et le code ' + grp.code + ', puis « Créer mon compte ».\n3. Ouvre le lien reçu par e-mail, reviens dans l\'application et touche « Se connecter » : tu rejoins le groupe automatiquement.';
 setInterval(() => { if (document.visibilityState === 'visible') sync() }, 20000);
 addEventListener('focus', () => sync());
 addEventListener('online', () => sync());
@@ -213,7 +221,9 @@ function render() {
   } else if (!ses) {
     h += `<form class="row" data-f="login"><label style="flex:1 1 220px">Adresse e-mail<input name="email" type="email" autocomplete="username"></label>
     <label style="flex:1 1 220px">Mot de passe<input name="pw" type="password" autocomplete="current-password"></label>
-    <label style="flex:1 1 220px">Votre prénom (pour créer un compte)<input name="name" autocomplete="given-name" maxlength="40"></label></form>
+    <label style="flex:1 1 220px">Votre prénom (pour créer un compte)<input name="name" autocomplete="given-name" maxlength="40"></label>
+    <label style="flex:1 1 220px">Code d'invitation reçu (facultatif)<input name="code" autocomplete="off" autocapitalize="characters" placeholder="ex. 7F3A9C21" value="${esc(ls.get(JOIN, '') || '')}"></label></form>
+    <p class="st" style="margin:0">Nouveau ? Remplissez les 4 cases puis « Créer mon compte ». Ouvrez ensuite le lien reçu par e-mail, revenez ici et touchez « Se connecter » : vous rejoindrez le groupe automatiquement.</p>
     <div class="row"><button type="button" class="main" data-a="login">Se connecter</button><button type="button" data-a="signup">Créer mon compte</button>${st}</div>`;
   } else {
     h += `<div class="row"><span>Connecté : <strong>${esc(ses.email || '')}</strong></span><button type="button" class="main" data-a="sync">Synchroniser maintenant</button><button type="button" data-a="logout">Se déconnecter</button></div><div class="row">${st}</div>`;
@@ -262,6 +272,7 @@ async function onClick(e) {
     if (a === 'login' || a === 'signup') {
       const email = val('login', 'email'), password = document.querySelector('#cloud-p [name="pw"]').value;
       if (!email || !password) { status('Indiquez votre adresse e-mail et votre mot de passe.'); return }
+      const jc = val('login', 'code').replace(/[^0-9a-z]/gi, '').toUpperCase(); if (jc) ls.set(JOIN, jc);
       status(a === 'login' ? 'Connexion…' : 'Création du compte…');
       if (a === 'signup') {
         const name = val('login', 'name');
