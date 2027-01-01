@@ -52,12 +52,39 @@ Comptez environ 20 minutes pour la mise en place, à faire une seule fois.
 
 1. Dans l'application, touchez **Compte**.
 2. Collez l'**adresse du projet** et la **clé publique** de l'étape 2, puis touchez **Enregistrer**.
-3. Saisissez votre e-mail et un mot de passe de votre choix, puis touchez **Créer mon compte**.
+3. Saisissez votre e-mail, un mot de passe de votre choix et votre prénom, puis touchez **Créer mon compte**.
 4. Ouvrez le lien de confirmation reçu par e-mail.
 5. Revenez dans l'application et touchez **Se connecter**. Le point devient vert : vos carnets sont en ligne.
 6. Sur un autre appareil (ordinateur, tablette…), faites les points 1, 2 et 5 avec le même e-mail : vous y retrouvez vos carnets.
 
 Vos modifications sont enregistrées d'abord sur l'appareil, même hors connexion. Elles sont envoyées dès que le réseau revient, et les autres appareils les reçoivent en moins d'une minute.
+
+Une fois connecté, votre prénom s'affiche en haut à droite avec un rond : **vert** = en ligne et connecté à votre compte ; **orange** = connecté mais hors ligne (les changements partiront au retour du réseau) ; **gris** = personne n'est connecté sur cet appareil. Le prénom se modifie dans **Compte › Nom affiché**.
+
+## Étape 5 — Partager vos carnets avec vos proches (groupe de voyage)
+
+Chacun a son propre compte (son e-mail et son mot de passe), et tout le monde voit et complète les mêmes carnets.
+
+**Vous (une seule fois)**
+1. Dans l'application : **Compte › Groupe de voyage**, donnez un nom (ex. « Thaïlande 2027 »), puis **Créer un groupe**. Vos carnets y sont copiés.
+2. Pour que vos proches n'aient rien à saisir : **Compte › Sauvegarde et réglages › Fichier config.json pour vos proches**. Déposez ce fichier `config.json` dans le dossier `travel-trip` sur GitHub (Add file › Upload files › Commit changes).
+3. Touchez **Inviter…** : un message avec le lien de l'application et le **code d'invitation** part par SMS, WhatsApp ou e-mail.
+
+**Vos proches**
+1. Ils ouvrent le lien et installent l'application.
+2. **Compte › Créer mon compte**, puis ils ouvrent le lien de confirmation reçu par e-mail et touchent **Se connecter**.
+3. **Rejoindre un groupe** avec le code reçu.
+
+**Bon à savoir**
+- Les changements arrivent chez les autres en moins d'une minute (ou tout de suite avec « Synchroniser maintenant »).
+- Si deux personnes modifient le même carnet au même moment, c'est la dernière modification enregistrée qui est gardée.
+- Vous seul (le créateur) pouvez retirer un membre, changer le code d'invitation ou supprimer le groupe. Un nouveau code n'exclut personne : il empêche seulement de nouvelles personnes d'entrer avec l'ancien.
+- Les réglages d'affichage (style, couleurs) restent propres à chaque téléphone.
+
+## Depuis un ordinateur (navigateur internet)
+
+L'application est aussi un site : ouvrez son adresse GitHub Pages dans Chrome, Safari, Edge ou Firefox. Touchez **Compte**, puis **Se connecter** avec le même e-mail et le même mot de passe que sur le téléphone : vos carnets et votre groupe de voyage apparaissent tout seuls, avec les mêmes possibilités.
+Sur un ordinateur partagé, pensez à **Se déconnecter** en partant.
 
 ## Les mises à jour
 
