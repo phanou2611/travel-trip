@@ -93,6 +93,10 @@ Le bouton **🌴 Détente** (en haut à droite) propose 5 grilles de mots crois�
 En bas de chaque carnet : « Dernière modification par … , le … à … ».
 Le bouton **Vérifier les mises à jour** (dans Compte) force la recherche d'une nouvelle version.
 
+## Qui peut créer ou supprimer un carnet ?
+Dans un groupe de voyage, seul le créateur du groupe peut créer un carnet ou le mettre à la corbeille. Les autres membres consultent et complètent les carnets existants.
+Supprimer un carnet (onglet Infos) le met d'abord à la **corbeille**, en bas de la page d'accueil. De là, on peut le **restaurer**, ou le **supprimer définitivement** après une confirmation.
+
 ## Les mises à jour
 
 - Chaque nouvelle version arrive par le dépôt GitHub : soit je la publie moi-même (si GitHub est relié à Claude), soit vous remplacez les fichiers par ceux que je vous envoie.

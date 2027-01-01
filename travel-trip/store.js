@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group', JOIN = 'tt-join';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -32,7 +32,16 @@ function emit(paths) {
   paths.forEach(p => { (docL[p] || new Set()).forEach(f => { try { f(snapDoc(p)) } catch (e) {} }); cols.add(colOf(p)) });
   cols.forEach(c => (colL[c] || new Set()).forEach(f => { try { f(snapCol(c)) } catch (e) {} }));
 }
+// rôle dans le groupe : seul le créateur crée, met à la corbeille ou supprime un carnet
+const isOwner = () => !grp || (!!ses && grp.owner === ses.uid);
+window.ttRole = () => ({ group: !!grp, owner: isOwner(), name: grp ? grp.name : '' });
+let lastRole = '';
+function roleEvent() { const r = JSON.stringify(window.ttRole()); if (r !== lastRole) { lastRole = r; try { dispatchEvent(new Event('tt-role')) } catch (e) {} } }
 function put(p, d) {
+  if (/^carnets\//.test(p) && !isOwner()) {
+    const had = docs[p] && docs[p].d != null;
+    if (!had || d == null || (d && d._trash)) return Promise.reject(new Error('Réservé au créateur du groupe'));
+  }
   // qui a modifié un carnet, et quand (affiché en bas du carnet)
   if (d && typeof d === 'object' && /^carnets\//.test(p) && ses) { d = Object.assign({}, d, { _by: ses.name || (ses.email || '').split('@')[0], _at: Date.now() }) }
   docs[p] = { d: clone(d), u: Date.now(), x: 1 }; persist(); emit([p]); schedulePush() }
@@ -141,6 +150,12 @@ async function sync() {
         if (!l || ru > l.u || (ru === l.u && l.x)) { docs[p] = { d: r.deleted ? null : r.data, u: ru, x: 0 }; changed.push(p) }
       }
       const mine = p => !grp || shared(p);
+      if (grp && !isOwner()) Object.keys(docs).forEach(p => {
+        if (!shared(p)) return; const rr = remote[p];
+        const l = docs[p];
+        if (!rr) { if (!l.u && l.d != null) { docs[p] = { d: null, u: 0, x: 0 }; changed.push(p) } else l.x = 0 }   // un membre ne crée pas de carnet dans le groupe
+        else if (l.x && (rr.deleted || (rr.data && rr.data._trash) || l.d == null || (l.d && l.d._trash))) { docs[p] = { d: rr.deleted ? null : rr.data, u: Number(rr.updated_at) || 0, x: 0 }; changed.push(p) }  // ni corbeille ni suppression par un membre
+      });
       const up = Object.keys(docs).filter(p => mine(p) && docs[p].x && (!remote[p] || docs[p].u > (Number(remote[p].updated_at) || 0)));
       Object.keys(docs).forEach(p => { if (mine(p) && docs[p].x && up.indexOf(p) < 0) docs[p].x = 0 });
       if (up.length) {
@@ -208,6 +223,7 @@ function mount() {
   render();
 }
 function render() {
+  roleEvent();
   const b = document.getElementById('cloud-b'), p = document.getElementById('cloud-p');
   if (!b) return;
   const bad = !navigator.onLine || /impossible|expirée|Hors ligne/.test(state.msg);

@@ -1,4 +1,4 @@
--- Travel & Trip 1.3 : carnets personnels + groupes de voyage partagés.
+-- Travel & Trip 1.7 : carnets personnels + groupes de voyage partagés.
 -- À coller une fois dans Supabase › SQL Editor, puis « Run ». Peut être relancé sans risque.
 
 create extension if not exists pgcrypto;
@@ -73,9 +73,27 @@ create policy "tt_members_lire"    on public.tt_members for select to authentica
 create policy "tt_members_retirer" on public.tt_members for delete to authenticated
   using ((user_id = auth.uid() and not public.tt_is_owner(group_id)) or (public.tt_is_owner(group_id) and user_id <> auth.uid()));
 
-drop policy if exists "tt_group_docs_membres" on public.tt_group_docs;
-create policy "tt_group_docs_membres" on public.tt_group_docs for all to authenticated
-  using (public.tt_is_member(group_id)) with check (public.tt_is_member(group_id));
+-- Carnets du groupe : tous les membres lisent et modifient ; seul le créateur crée, met à la corbeille ou supprime.
+drop policy if exists "tt_group_docs_membres"   on public.tt_group_docs;
+drop policy if exists "tt_group_docs_lire"      on public.tt_group_docs;
+drop policy if exists "tt_group_docs_creer"     on public.tt_group_docs;
+drop policy if exists "tt_group_docs_modifier"  on public.tt_group_docs;
+drop policy if exists "tt_group_docs_supprimer" on public.tt_group_docs;
+-- un membre peut « réécrire » un carnet qui existe déjà (l'application envoie un upsert), jamais en créer un
+create or replace function public.tt_doc_exists(g uuid, p text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.tt_group_docs where group_id = g and path = p)
+$$;
+grant execute on function public.tt_doc_exists(uuid, text) to authenticated;
+create policy "tt_group_docs_lire" on public.tt_group_docs for select to authenticated
+  using (public.tt_is_member(group_id));
+create policy "tt_group_docs_creer" on public.tt_group_docs for insert to authenticated
+  with check (public.tt_is_owner(group_id) or (public.tt_is_member(group_id) and public.tt_doc_exists(group_id, path) and not deleted and (data ->> '_trash') is null));
+create policy "tt_group_docs_modifier" on public.tt_group_docs for update to authenticated
+  using (public.tt_is_member(group_id) and (public.tt_is_owner(group_id) or (data ->> '_trash') is null))
+  with check (public.tt_is_member(group_id) and (public.tt_is_owner(group_id) or (not deleted and (data ->> '_trash') is null)));
+create policy "tt_group_docs_supprimer" on public.tt_group_docs for delete to authenticated
+  using (public.tt_is_owner(group_id));
 
 -- Créer un groupe (le créateur en devient membre)
 create or replace function public.tt_create_group(p_name text)

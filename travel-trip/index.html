@@ -207,12 +207,13 @@ async function write(id){
 function go(h){location.hash=h}
 function route(){
   const h=location.hash.slice(1);
-  if(h.startsWith('carnet-')&&carnets[h.slice(7)]){cur=h.slice(7);renderCarnet()}
+  if(h.startsWith('carnet-')&&carnets[h.slice(7)]&&!carnets[h.slice(7)]._trash){cur=h.slice(7);renderCarnet()}
   else{cur=null;renderHome()}
 }
 addEventListener('hashchange',route);
 $('#home-b').onclick=()=>go('');
 $('#new-b').onclick=()=>{
+  if(!canManage()){flash('Seul le créateur du groupe peut créer un carnet');return}
   if(!db){alertMsg('Impossible d\'enregistrer sur cet appareil.');return}
   const id='c'+Date.now().toString(36);
   carnets[id]={title:'NOUVEAU CARNET',dest:'',start:'',end:'',travelers:2,budgetTarget:0,budgetMax:0,stages:[],days:[],budget:[],checks:[],verify:[],notes:'',link:'',created:Date.now()};
@@ -250,10 +251,25 @@ addEventListener('resize',()=>requestAnimationFrame(fitAll));
 document.fonts?.ready?.then(fitAll);
 
 /* ---------- accueil ---------- */
+/* ---------- rôle (groupe de voyage) et corbeille ---------- */
+function canManage(){try{const r=window.ttRole&&window.ttRole();return !r||!r.group||!!r.owner}catch(e){return true}}
+function applyRole(){const nb=$('#new-b');if(nb)nb.style.display=canManage()?'':'none'}
+let roleSeen='';addEventListener('tt-role',()=>{applyRole();const r=canManage()+'';if(r!==roleSeen){roleSeen=r;if(!cur&&!editing())renderHome();else if(cur&&tab==='inf'&&!editing())renderCarnet()}});
+function trashHtml(){
+  if(!canManage())return'';
+  const t=Object.keys(carnets).filter(id=>carnets[id]._trash).sort((a,b)=>carnets[b]._trash-carnets[a]._trash);
+  if(!t.length)return'';
+  return `<details class="trash"><summary>🗑️ Corbeille (${t.length})</summary><p class="meta">Les carnets à la corbeille ne sont plus visibles dans la liste, ni par vous ni par le groupe. Restaurez-les ou supprimez-les définitivement.</p>${t.map(id=>{const c=carnets[id],d=new Date(c._trash);return `<div class="trow"><div><b>${esc(c.title||'Sans titre')}</b><span class="meta">mis à la corbeille le ${d.toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}${c._by?' par '+esc(c._by):''}</span></div><button data-restore="${esc(id)}">↩︎ Restaurer</button><button data-purge="${esc(id)}" style="color:var(--red)">Supprimer définitivement</button></div>`}).join('')}</details>`}
+$('#view').addEventListener('click',e=>{
+  const r=e.target.closest('[data-restore]'),x=e.target.closest('[data-purge]');
+  if(r&&canManage()){const id=r.dataset.restore;if(!carnets[id])return;delete carnets[id]._trash;save(id,1);renderHome();flash('Carnet restauré')}
+  if(x&&canManage()){const id=x.dataset.purge,c=carnets[id];if(!c)return;ask(`Supprimer définitivement le carnet « ${c.title||'Sans titre'} » ? Il sera effacé pour tout le monde et ne pourra pas être récupéré.`,()=>{delete carnets[id];save(id,1);renderHome()},'Supprimer définitivement')}
+});
 function renderHome(){
-  const ids=Object.keys(carnets).sort((a,b)=>(carnets[a].start||'9').localeCompare(carnets[b].start||'9'));
+  applyRole();
+  const ids=Object.keys(carnets).filter(id=>!carnets[id]._trash).sort((a,b)=>(carnets[a].start||'9').localeCompare(carnets[b].start||'9'));
   $('#view').innerHTML=`<div class="home-h"><h1>Mes carnets de voyage</h1><span class="meta">${ids.length} carnet${ids.length>1?'s':''}</span></div>
-  ${ids.length?'<div class="grid">'+ids.map(id=>passHtml(carnets[id],id,1)).join('')+'</div>':'<p id="msg">Aucun carnet pour l\'instant. Créez-en un avec « + Nouveau carnet ».</p>'}`;
+  ${ids.length?'<div class="grid">'+ids.map(id=>passHtml(carnets[id],id,1)).join('')+'</div>':'<p id="msg">Aucun carnet pour l\'instant. Créez-en un avec « + Nouveau carnet ».</p>'}${trashHtml()}`;
   fitAll();
 }
 
@@ -476,7 +492,7 @@ const panels={
     <label>Budget maximum (€)${F('budgetMax',c.budgetMax,'type="number" inputmode="decimal"')}</label>
     <label>Étapes (séparées par des virgules)<input data-f="stagesTxt" value="${esc((c.stages||[]).join(', '))}"></label>
     <label>Lien vers un document (https://…)${F('link',c.link)}</label>
-  </div><p style="margin-top:28px"><button data-delcarnet="1" style="color:var(--red)">Supprimer ce carnet</button></p>`
+  </div>${canManage()?`<p style="margin-top:28px"><button data-delcarnet="1" style="color:var(--red)">🗑️ Mettre ce carnet à la corbeille</button></p>`:`<p class="byline" style="text-align:left">Seul le créateur du groupe peut mettre ce carnet à la corbeille.</p>`}`
 };
 function checkPanel(c,key,doneLbl,wLbl){
   const l=c[key]||[],n=l.filter(x=>x.done).length;
@@ -542,7 +558,7 @@ $('#view').addEventListener('click',e=>{
     (target||ins[ins.length-1])?.focus();return;
   }
   if(b.dataset.del){const[k,i]=b.dataset.del.split('.');ask('Supprimer cet élément ?',()=>{c[k].splice(Number(i),1);save(cur,1);renderCarnet()});return}
-  if(b.dataset.delcarnet){const id=cur;ask(`Supprimer le carnet « ${c.title} » et tout son contenu ? Cette action est définitive.`,()=>{delete carnets[id];save(id,1);go('')});}
+  if(b.dataset.delcarnet){if(!canManage())return;const id=cur;ask(`Mettre le carnet « ${c.title} » à la corbeille ? Il disparaîtra de la liste pour tout le monde, et vous pourrez le restaurer depuis la corbeille, en bas de la page d'accueil.`,()=>{carnets[id]._trash=Date.now();save(id,1);go('')},'Mettre à la corbeille');}
 });
 function ask(t,yes,lbl){$('#dlg-t').textContent=t;$('#dlg-yes').textContent=lbl||'Supprimer';$('#dlg').hidden=false;$('#dlg-yes').focus();$('#dlg-yes').onclick=()=>{$('#dlg').hidden=true;yes()};$('#dlg-no').onclick=()=>{$('#dlg').hidden=true}}
 addEventListener('keydown',e=>{if(e.key==='Escape')$('#dlg').hidden=true});
@@ -896,6 +912,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&picked){picked=null;clearMar
   #cloud-p,#share-p{padding-left:12px!important;padding-right:12px!important}
 }
 .byline{margin:14px 4px 0;font-size:.9rem;color:#4F5877;text-align:right}.byline b{color:inherit}
+.trash{margin:30px 0 10px;border:2px dashed #9aa3b8;border-radius:16px;padding:12px 16px;background:#fff8}.trash summary{font-weight:800;cursor:pointer;font-size:1.05rem}.trow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid #dde}.trow>div{flex:1 1 200px;display:grid}.trow button{font:inherit;font-weight:700;border:2px solid #1B1B3A;border-radius:10px;background:#fff;padding:6px 12px;cursor:pointer}
 </style>
 <div id="fx-p" hidden role="dialog" aria-labelledby="fx-h">
   <button id="fx-x" aria-label="Fermer le convertisseur">×</button>
