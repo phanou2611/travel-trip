@@ -1,5 +1,5 @@
 /* Travel & Trip — service worker. Changez VERSION à chaque nouvelle version. */
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 const CACHE = 'tt-' + VERSION;
 const SHELL = ['./', 'index.html', 'store.js', 'detente.js', 'seed.json', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 // cache: 'reload' : on télécharge toujours les fichiers neufs, jamais une vieille copie gardée par le navigateur (iPhone)

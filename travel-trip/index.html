@@ -273,7 +273,7 @@ $('#view').addEventListener('click',e=>{
   if(x&&canManage()){const id=x.dataset.purge,c=carnets[id];if(!c)return;ask(`Supprimer définitivement le carnet « ${c.title||'Sans titre'} » ? Il sera effacé pour tout le monde et ne pourra pas être récupéré.`,()=>{delete carnets[id];save(id,1);renderHome()},'Supprimer définitivement')}
 });
 /* ---------- destinations (pays) ---------- */
-let pays={},paysLoaded=false,folder=null,pickDest=false,newDest=false;
+let pays={},paysLoaded=false,folder=null,pickDest=false,newDest=false,movOpen=false;
 const FLAGS=[["🇹🇭", "Thaïlande"], ["🇯🇵", "Japon"], ["🇻🇳", "Vietnam"], ["🇰🇭", "Cambodge"], ["🇱🇦", "Laos"], ["🇲🇾", "Malaisie"], ["🇮🇩", "Indonésie"], ["🇵🇭", "Philippines"], ["🇮🇳", "Inde"], ["🇱🇰", "Sri Lanka"], ["🇨🇳", "Chine"], ["🇰🇷", "Corée du Sud"], ["🇮🇹", "Italie"], ["🇪🇸", "Espagne"], ["🇵🇹", "Portugal"], ["🇬🇷", "Grèce"], ["🇬🇧", "Royaume-Uni"], ["🇮🇪", "Irlande"], ["🇮🇸", "Islande"], ["🇳🇴", "Norvège"], ["🇲🇦", "Maroc"], ["🇪🇬", "Égypte"], ["🇹🇿", "Tanzanie"], ["🇺🇸", "États-Unis"], ["🇨🇦", "Canada"], ["🇲🇽", "Mexique"], ["🇧🇷", "Brésil"], ["🇵🇪", "Pérou"], ["🇦🇺", "Australie"], ["🇳🇿", "Nouvelle-Zélande"], ["🇫🇷", "France"]];
 const paysIds=()=>Object.keys(pays).sort((a,b)=>(pays[a].name||'').localeCompare(pays[b].name||'','fr'));
 const slugP=t=>(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'pays';
@@ -299,13 +299,15 @@ function renderHome(){
   ${tiles.length?'<div class="pays-grid">'+tiles.join('')+'</div>':`<p id="msg">${canManage()?'Aucune destination pour l\'instant.':'Aucune destination ne vous est encore ouverte. Le créateur du groupe peut vous en ouvrir une depuis son compte.'}</p>`}${trashHtml()}`;
 }
 function renderFolder(id){
-  applyRole();pickDest=false;
+  applyRole();pickDest=false;if(renderFolder.last!==id){movOpen=false;renderFolder.last=id}
   const p=id==='_none'?{name:'Sans destination',flag:'🗂️'}:pays[id];
   if(!p){go('');return}
   const ids=inPays(id).sort((a,b)=>(carnets[a].start||'9').localeCompare(carnets[b].start||'9'));
   $('#view').innerHTML=`<p class="crumb"><a href="#">‹ Toutes les destinations</a></p>
   <div class="home-h"><h1>${esc(p.flag||'🌍')} ${esc(p.name)}</h1><span class="meta">${ids.length} carnet${ids.length>1?'s':''}</span></div>
-  ${canManage()&&id!=='_none'?`<div class="row folder-act"><button class="primary" data-newin="${esc(id)}">+ Nouveau carnet dans ${esc(p.name)}</button><button data-renp="${esc(id)}">✎ Renommer</button><button data-delp="${esc(id)}">🗑️ Supprimer la destination</button></div>`:''}
+  ${canManage()&&id==='_none'&&ids.length&&paysIds().length?`<div class="row folder-act movall"><span>Tout déplacer vers</span><select id="movall-sel">${paysIds().map(k=>`<option value="${esc(k)}">${esc(pays[k].flag||'🌍')} ${esc(pays[k].name)}</option>`).join('')}</select><button class="primary" data-movall="1">Déplacer les ${ids.length} carnet${ids.length>1?'s':''}</button></div>`:''}
+  ${canManage()&&id!=='_none'?`<div class="row folder-act"><button class="primary" data-newin="${esc(id)}">+ Nouveau carnet dans ${esc(p.name)}</button>${paysIds().length>1&&ids.length?`<button data-movopen="1">↔ Déplacer des carnets…</button>`:''}<button data-renp="${esc(id)}">✎ Renommer</button><button data-delp="${esc(id)}">🗑️ Supprimer la destination</button></div>`:''}
+  ${movOpen&&canManage()&&id!=='_none'?`<div class="movall mov2"><b>Déplacer vers une autre destination</b>${ids.map(k=>`<label><input type="checkbox" class="movc" value="${esc(k)}"> ${esc(carnets[k].title||'Sans titre')}</label>`).join('')}<div class="row"><span>vers</span><select id="mov-sel">${paysIds().filter(k=>k!==id).map(k=>`<option value="${esc(k)}">${esc(pays[k].flag||'🌍')} ${esc(pays[k].name)}</option>`).join('')}</select><button class="primary" data-movsel="1">Déplacer la sélection</button><button data-movclose="1">Annuler</button></div></div>`:''}
   ${ids.length?'<div class="grid">'+ids.map(k=>passHtml(carnets[k],k,1)).join('')+'</div>':'<p id="msg">Aucun carnet dans cette destination pour l\'instant.</p>'}`;
   fitAll();
 }
@@ -314,6 +316,13 @@ $('#view').addEventListener('click',e=>{
   if(e.target.closest('[data-pickx]')){pickDest=false;renderHome();return}
   if(e.target.closest('[data-newdest]')){newDest=true;renderHome();setTimeout(()=>$('#dest-pick')?.focus(),0);return}
   if(e.target.closest('[data-destx]')){newDest=false;renderHome();return}
+  if(e.target.closest('[data-movopen]')){movOpen=true;renderFolder(folder);return}
+  if(e.target.closest('[data-movclose]')){movOpen=false;renderFolder(folder);return}
+  if(e.target.closest('[data-movsel]')&&canManage()){const to=$('#mov-sel').value,sel=[...document.querySelectorAll('.movc:checked')].map(i=>i.value);
+    if(!sel.length){flash('Cochez au moins un carnet');alert('Cochez au moins un carnet à déplacer.');return}
+    ask(`Déplacer ${sel.length} carnet${sel.length>1?'s':''} dans « ${pays[to].name} » ?`,()=>{sel.forEach(k=>{carnets[k].pays=to;save(k,1)});movOpen=false;go('pays-'+to)},'Déplacer');return}
+  if(e.target.closest('[data-movall]')&&canManage()){const to=$('#movall-sel').value,ids=inPays('_none');if(!to||!pays[to])return;
+    ask(`Déplacer ${ids.length} carnet${ids.length>1?'s':''} dans « ${pays[to].name} » ?`,()=>{ids.forEach(k=>{carnets[k].pays=to;save(k,1)});go('pays-'+to)},'Déplacer');return}
   const ni=e.target.closest('[data-newin]');if(ni&&canManage()){newCarnet(ni.dataset.newin);return}
   const rp=e.target.closest('[data-renp]');if(rp&&canManage()){const id=rp.dataset.renp,n=prompt('Nouveau nom de la destination :',pays[id].name);if(n&&n.trim()){pays[id].name=n.trim();writePays(id);renderFolder(id)}return}
   const dp=e.target.closest('[data-delp]');if(dp&&canManage()){const id=dp.dataset.delp,all=Object.keys(carnets).filter(k=>carnets[k].pays===id);
@@ -337,10 +346,11 @@ let migrated=false;
 function migrate(){
   if(migrated||!loaded||!paysLoaded||!canManage()||!db)return;
   if(window.ttReady&&!window.ttReady())return;
-  migrated=true;
   const loose=Object.keys(carnets).filter(k=>!carnets[k].pays);
   const ids=paysIds();
-  if(!loose.length||ids.some(id=>id!=='thailande'))return;        // seulement à la toute première mise en place
+  if(!loose.length)return;                                          // rien à ranger (on réessaiera à la prochaine synchro)
+  migrated=true;
+  if(ids.some(id=>id!=='thailande'))return;                         // seulement à la toute première mise en place
   if(!pays.thailande){pays.thailande={name:'Thaïlande',flag:'🇹🇭',detente:'th',created:Date.now()};writePays('thailande')}
   loose.forEach(k=>{carnets[k].pays='thailande';save(k,1)});
   refresh();
@@ -1006,6 +1016,8 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&picked){picked=null;clearMar
 .destf{display:grid;gap:10px;max-width:520px;margin-top:18px;padding:16px;border:2px solid var(--line);border-radius:16px;background:var(--card)}.destf label{display:grid;gap:4px}
 .pick-note{background:#FFF3C4;color:#1B1B3A;border:2px solid #1B1B3A;border-radius:12px;padding:10px 14px;margin-top:16px}
 .destsel{display:grid;gap:4px;max-width:420px;margin-top:18px}
+.movall{align-items:center;background:#FFF3C4;color:#1B1B3A;border:2px solid #1B1B3A;border-radius:12px;padding:10px 14px}.movall select{font:inherit;padding:6px 8px;border-radius:8px}
+.mov2{display:grid;gap:6px;margin:12px 0}.mov2 label{display:flex;gap:8px;align-items:center}
 </style>
 <div id="fx-p" hidden role="dialog" aria-labelledby="fx-h">
   <button id="fx-x" aria-label="Fermer le convertisseur">×</button>
