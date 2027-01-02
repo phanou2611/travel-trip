@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group', JOIN = 'tt-join';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -35,9 +35,15 @@ function emit(paths) {
 // rôle dans le groupe : seul le créateur crée, met à la corbeille ou supprime un carnet
 const isOwner = () => !grp || (!!ses && grp.owner === ses.uid);
 window.ttRole = () => ({ group: !!grp, owner: isOwner(), name: grp ? grp.name : '' });
+const paysList = () => Object.keys(docs).filter(p => /^pays\//.test(p) && docs[p].d).map(p => Object.assign({ id: p.slice(5) }, docs[p].d)).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fr'));
+const carnetsOf = id => Object.keys(docs).filter(p => /^carnets\//.test(p) && docs[p].d && !docs[p].d._trash && docs[p].d.pays === id).map(p => ({ path: p, title: docs[p].d.title || 'Sans titre' }));
+window.ttPays = paysList;
+window.ttDetenteOK = id => !grp || isOwner() || !state.access || state.access.includes('detente:' + id);
+window.ttReady = () => (!configured() && !cfg.auto) || (!!ses && state.when > 0);   // rangement automatique : seulement après une synchro (ou sans compte du tout)
 let lastRole = '';
 function roleEvent() { const r = JSON.stringify(window.ttRole()); if (r !== lastRole) { lastRole = r; try { dispatchEvent(new Event('tt-role')) } catch (e) {} } }
 function put(p, d) {
+  if (/^pays\//.test(p) && !isOwner()) return Promise.reject(new Error('Réservé au créateur du groupe'));
   if (/^carnets\//.test(p) && !isOwner()) {
     const had = docs[p] && docs[p].d != null;
     if (!had || d == null || (d && d._trash)) return Promise.reject(new Error('Réservé au créateur du groupe'));
@@ -80,8 +86,8 @@ let cfg = ls.get(CFG, { url: '', key: '' });
 let ses = ls.get(SES, null); // {at, rt, exp, uid, email}
 let grp = ls.get(GRP, null);
 try { const c = new URLSearchParams(location.search).get('code'); if (c) { ls.set(JOIN, c.replace(/[^0-9a-z]/gi, '').toUpperCase()); history.replaceState(null, '', location.pathname) } } catch (e) {} // groupe de voyage : {id, name, code, owner}
-let state = { msg: '', when: 0, busy: false, members: null, note: '' };
-const shared = p => /^carnets\//.test(p);      // seuls les carnets sont partagés avec le groupe
+let state = { msg: '', when: 0, busy: false, members: null, note: '', access: null, allAccess: null, invites: null, accOpen: null, newInv: false };
+const shared = p => /^(carnets|pays)\//.test(p);      // carnets et destinations sont partagés avec le groupe
 /* réglage fourni avec l'application (config.json) : vos proches n'ont rien à saisir */
 const cfgReady = (async () => {
   if (cfg.url && cfg.key) return;
@@ -131,7 +137,7 @@ async function sync() {
         const m = await api('/rest/v1/tt_members?user_id=eq.' + ses.uid + '&select=group_id&order=joined_at');
         if (m && m.length) {
           const g = await api('/rest/v1/tt_groups?id=eq.' + m[0].group_id + '&select=id,name,code,owner');
-          if (g && g.length) { grp = { id: g[0].id, name: g[0].name, code: g[0].code, owner: g[0].owner }; ls.set(GRP, grp) }
+          if (g && g.length) { grp = { id: g[0].id, name: g[0].name, code: g[0].code, owner: g[0].owner }; ls.set(GRP, grp); if (!isOwner()) memberReset() }
         }
       }
       if (grp && ses.name && state.named !== ses.name) { state.named = ses.name; api('/rest/v1/rpc/tt_set_name', { method: 'POST', body: JSON.stringify({ p_name: ses.name }) }).catch(() => {}) }
@@ -139,6 +145,10 @@ async function sync() {
         const g = await api('/rest/v1/tt_groups?id=eq.' + grp.id + '&select=id,name,code,owner');
         if (!g || !g.length) { grp = null; ls.del(GRP); state.members = null; state.note = 'Vous ne faites plus partie du groupe de voyage. Vos carnets restent sur cet appareil.'; status(state.note); return }
         Object.assign(grp, g[0]); ls.set(GRP, grp);
+        try {
+          if (isOwner()) state.access = null;
+          else state.access = (await api('/rest/v1/tt_access?group_id=eq.' + grp.id + '&user_id=eq.' + ses.uid + '&select=scope')).map(r => r.scope);
+        } catch (er) { state.access = null }
       }
       const T = grp ? 'tt_group_docs' : 'tt_docs';
       const rows = await api('/rest/v1/' + T + '?select=path,data,deleted,updated_at' + (grp ? '&group_id=eq.' + grp.id : ''));
@@ -153,7 +163,8 @@ async function sync() {
       if (grp && !isOwner()) Object.keys(docs).forEach(p => {
         if (!shared(p)) return; const rr = remote[p];
         const l = docs[p];
-        if (!rr) { if (!l.u && l.d != null) { docs[p] = { d: null, u: 0, x: 0 }; changed.push(p) } else l.x = 0 }   // un membre ne crée pas de carnet dans le groupe
+        if (/^pays\//.test(p) && rr) { if (l.x || Number(rr.updated_at) !== l.u) { docs[p] = { d: rr.deleted ? null : rr.data, u: Number(rr.updated_at) || 0, x: 0 }; changed.push(p) } return }   // destinations : lecture seule
+        if (!rr) { if (l.d != null || l.u !== -1) { docs[p] = { d: null, u: -1, x: 0 }; changed.push(p) } else l.x = 0 }   // pas (ou plus) d'accès : retiré de cet appareil
         else if (l.x && (rr.deleted || (rr.data && rr.data._trash) || l.d == null || (l.d && l.d._trash))) { docs[p] = { d: rr.deleted ? null : rr.data, u: Number(rr.updated_at) || 0, x: 0 }; changed.push(p) }  // ni corbeille ni suppression par un membre
       });
       const up = Object.keys(docs).filter(p => mine(p) && docs[p].x && (!remote[p] || docs[p].u > (Number(remote[p].updated_at) || 0)));
@@ -166,11 +177,12 @@ async function sync() {
       persist();
       if (changed.length) emit(changed);
       state.when = Date.now(); status(grp ? 'Synchronisé avec le groupe' : 'Synchronisé');
-      if (grp && !document.getElementById('cloud-p')?.hidden) loadMembers();
+      try { dispatchEvent(new Event('tt-synced')) } catch (er) {}
+      if (grp && !document.getElementById('cloud-p')?.hidden) { loadMembers(); loadOwnerData() }
     } catch (e) { status('Synchronisation impossible : ' + frFail(e.message)) }
     finally { state.busy = false; render() }
   })();
-  try { await syncing } finally { syncing = null }
+  try { await syncing } finally { syncing = null; if (state.again) { state.again = false; setTimeout(sync, 60) } }
 }
 function status(m) { state.msg = m; render() }
 let memT = 0;
@@ -180,16 +192,19 @@ async function loadMembers(force) {
   const q = f => api('/rest/v1/tt_members?group_id=eq.' + grp.id + '&select=' + f + '&order=joined_at');
   try { state.members = await q('user_id,email,name,role,joined_at').catch(() => q('user_id,email,role,joined_at')); render() } catch (e) {}
 }
+// un membre qui rejoint reçoit toujours la version du groupe (ses anciennes copies ne l'écrasent jamais)
+function memberReset() { Object.keys(docs).forEach(p => { if (shared(p)) { docs[p].u = -1; docs[p].x = 0 } }) }   // -1 : la version du groupe gagne toujours
 function setGroup(g) {
   grp = { id: g.id, name: g.name, code: g.code, owner: g.owner }; ls.set(GRP, grp); state.members = null;
   // les carnets de cet appareil partent vers le groupe s'ils sont plus récents que ceux du groupe
-  Object.keys(docs).forEach(p => { if (shared(p) && docs[p].d != null) docs[p].x = 1 });
+  if (isOwner()) Object.keys(docs).forEach(p => { if (shared(p) && docs[p].d != null) docs[p].x = 1 });
+  else memberReset();
   persist();
   const nm = ses && ses.name ? api('/rest/v1/rpc/tt_set_name', { method: 'POST', body: JSON.stringify({ p_name: ses.name }) }).catch(() => {}) : Promise.resolve();
-  state.named = ses && ses.name; nm.then(() => loadMembers(true)); setTimeout(sync, 50);
+  state.named = ses && ses.name; nm.then(() => loadMembers(true)); if (syncing) state.again = true; else setTimeout(sync, 50);
 }
 const appLink = () => location.origin + location.pathname;
-const inviteText = () => 'Rejoins notre carnet de voyage « ' + grp.name + ' » sur Travel & Trip :\n1. Ouvre ' + appLink() + '?code=' + grp.code + ' et installe l\'application (iPhone : Safari › Partager › Sur l\'écran d\'accueil ; Android : menu ⋮ › Installer).\n2. Dans l\'application, touche « Compte » : remplis ton e-mail, un mot de passe, ton prénom et le code ' + grp.code + ', puis « Créer mon compte ».\n3. Ouvre le lien reçu par e-mail, reviens dans l\'application et touche « Se connecter » : tu rejoins le groupe automatiquement.';
+const inviteText = (code = grp.code) => 'Rejoins notre carnet de voyage « ' + grp.name + ' » sur Travel & Trip :\n1. Ouvre ' + appLink() + '?code=' + code + ' et installe l\'application (iPhone : Safari › Partager › Sur l\'écran d\'accueil ; Android : menu ⋮ › Installer).\n2. Dans l\'application, touche « Compte » : remplis ton e-mail, un mot de passe, ton prénom et le code ' + code + ', puis « Créer mon compte ».\n3. Ouvre le lien reçu par e-mail, reviens dans l\'application et touche « Se connecter » : tu rejoins le groupe automatiquement.';
 setInterval(() => { if (document.visibilityState === 'visible') sync() }, 20000);
 addEventListener('focus', () => sync());
 addEventListener('online', () => sync());
@@ -203,6 +218,7 @@ css.textContent = `#cloud-p .box{background:#fff;color:#1B1B3A;border:2px solid 
 #cloud-p label{display:grid;gap:4px;font-weight:700;font-size:.9rem}#cloud-p input{font:inherit;padding:8px 10px;border:2px solid #1B1B3A;border-radius:10px;background:#fff;color:#1B1B3A}
 #cloud-b{display:inline-flex;align-items:center;gap:7px;max-width:190px}header .look{font-size:0!important;gap:0!important}header .look select{font-size:15px}#cloud-b span.n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cloud-b i{flex:none;width:11px;height:11px;border-radius:50%;background:#B8BCC8;box-shadow:0 0 0 2px #fff,0 0 0 3px #B8BCC8}#cloud-b.on i{background:#21A366;box-shadow:0 0 0 2px #fff,0 0 0 3px #21A366}#cloud-b.warn i{background:#F5A623;box-shadow:0 0 0 2px #fff,0 0 0 3px #F5A623}
 @media(min-width:641px){.tt-bar{gap:5px!important}.tt-bar>button{padding-left:10px!important;padding-right:10px!important}#cloud-b{max-width:150px}}
+#cloud-p .chip{display:inline-block;background:#FFF3C4;border-radius:999px;padding:2px 10px;margin:2px}#cloud-p .acc-box{border:2px solid #1B1B3A;border-radius:12px;padding:10px 12px;display:grid;gap:8px;background:#FAFAF6}#cloud-p .acc{display:grid;gap:8px}#cloud-p fieldset{border:1.5px solid #D5D9E3;border-radius:10px;padding:8px 10px;margin:0}#cloud-p fieldset .sub{display:grid;gap:4px;margin:6px 0 0 24px}#cloud-p fieldset .cb{margin-left:22px}#cloud-p fieldset label{display:flex;gap:6px;align-items:center;font-weight:500}#cloud-p .acc input{width:auto;flex:none}
 #cloud-p .grp{border-top:1px dashed #9aa;padding-top:10px;display:grid;gap:8px}#cloud-p .code{font-family:ui-monospace,monospace;letter-spacing:.12em;font-size:1.05rem;background:#FFF3C4;padding:2px 8px;border-radius:8px}#cloud-p .mem{display:grid;gap:4px}#cloud-p em{color:#4F5877;font-style:normal;font-size:.85rem}
 #cloud-p .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#cloud-p .st{font-size:.9rem;color:#4F5877}#cloud-p details{border-top:1px dashed #9aa;padding-top:8px}
 #cloud-b .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#bbb;vertical-align:middle}#cloud-b.on .dot{background:#21A366}#cloud-b.err .dot{background:#FF5A5F}
@@ -217,7 +233,7 @@ function mount() {
   bar.appendChild(b);   // tout à droite : qui est connecté sur cet appareil
   const p = document.createElement('div'); p.id = 'cloud-p'; p.hidden = true; p.style.cssText = 'max-width:1240px;margin:0 auto;padding:0 16px 14px';
   document.getElementById('share-p').after(p);
-  b.onclick = () => { p.hidden = !p.hidden; render(); if (!p.hidden) { loadMembers(true); const r = document.getElementById('relax-p'); if (r) r.hidden = true } };
+  b.onclick = () => { p.hidden = !p.hidden; render(); if (!p.hidden) { loadMembers(true); loadOwnerData(true); const r = document.getElementById('relax-p'); if (r) r.hidden = true } };
   p.addEventListener('click', onClick);
   p.addEventListener('submit', e => e.preventDefault());
   render();
@@ -257,9 +273,49 @@ function render() {
   <div class="row"><span class="st">Travel & Trip · version <b>${APP_VERSION}</b></span><button type="button" data-a="chkupd">Vérifier les mises à jour</button></div></div>`;
   // garder ce qui est en train d'être saisi (le panneau se redessine pendant la synchronisation)
   const keepV = {}; let foc = null;
-  p.querySelectorAll('form[data-f] [name]').forEach(i => { const k = i.form.dataset.f + '/' + i.name; keepV[k] = i.value; if (i === document.activeElement) foc = { k, s: i.selectionStart, e: i.selectionEnd } });
+  p.querySelectorAll('form[data-f] [name]').forEach(i => { if (i.type === 'checkbox' || i.type === 'radio') { keepV[i.form.dataset.f + '/' + i.name + '=' + i.value] = i.checked ? 'on' : 'off'; return } const k = i.form.dataset.f + '/' + i.name; keepV[k] = i.value; if (i === document.activeElement) foc = { k, s: i.selectionStart, e: i.selectionEnd } });
   p.innerHTML = h;
-  p.querySelectorAll('form[data-f] [name]').forEach(i => { const k = i.form.dataset.f + '/' + i.name; if (keepV[k]) i.value = keepV[k]; if (foc && foc.k === k) { i.focus(); try { i.setSelectionRange(foc.s, foc.e) } catch (e) {} } });
+  p.querySelectorAll('form[data-f] [name]').forEach(i => { if (i.type === 'checkbox' || i.type === 'radio') { const kc = keepV[i.form.dataset.f + '/' + i.name + '=' + i.value]; if (kc) i.checked = kc === 'on'; return } const k = i.form.dataset.f + '/' + i.name; if (keepV[k]) i.value = keepV[k]; if (foc && foc.k === k) { i.focus(); try { i.setSelectionRange(foc.s, foc.e) } catch (e) {} } });
+}
+function accEditor(key, scopes) {
+  const has = x => scopes.includes(x), ps = paysList();
+  if (!ps.length) return '<p class="st">Aucune destination pour le moment : créez-en une depuis la page d\'accueil.</p>';
+  return `<form data-f="${esc(key)}" class="acc">` + ps.map(p => {
+    const cs = carnetsOf(p.id), all = has('paysall:' + p.id) || !cs.some(c => has('carnet:' + c.path));
+    return `<fieldset><label class="pl"><input type="checkbox" name="p" value="${esc(p.id)}"${has('pays:' + p.id) ? ' checked' : ''}> <b>${esc(p.flag || '🌍')} ${esc(p.name)}</b></label>
+    <div class="sub"><label><input type="radio" name="m-${esc(p.id)}" value="all"${all ? ' checked' : ''}> Tous les carnets (même ceux créés plus tard)</label>
+    <label><input type="radio" name="m-${esc(p.id)}" value="some"${all ? '' : ' checked'}> Seulement :</label>
+    ${cs.length ? cs.map(c => `<label class="cb"><input type="checkbox" name="c-${esc(p.id)}" value="${esc(c.path)}"${has('carnet:' + c.path) ? ' checked' : ''}> ${esc(c.title)}</label>`).join('') : '<em class="cb">aucun carnet pour l\'instant</em>'}
+    <label><input type="checkbox" name="d" value="${esc(p.id)}"${has('detente:' + p.id) || !scopes.length ? ' checked' : ''}> 🌴 Espace Détente de ce pays</label></div></fieldset>`;
+  }).join('') + '</form>';
+}
+function readAcc(key) {
+  const f = document.querySelector(`#cloud-p form[data-f="${key}"]`); if (!f) return [];
+  const out = [];
+  f.querySelectorAll('input[name="p"]:checked').forEach(i => {
+    const id = i.value; out.push('pays:' + id);
+    const m = f.querySelector(`input[name="m-${id}"]:checked`);
+    if (!m || m.value === 'all') out.push('paysall:' + id);
+    else f.querySelectorAll(`input[name="c-${id}"]:checked`).forEach(c => out.push('carnet:' + c.value));
+    if (f.querySelector(`input[name="d"][value="${id}"]`)?.checked) out.push('detente:' + id);
+  });
+  return out;
+}
+function accSummary(sc) {
+  const ps = paysList().filter(p => sc.includes('pays:' + p.id));
+  if (!ps.length) return 'aucun accès';
+  return ps.map(p => (p.flag || '🌍') + ' ' + p.name + (sc.includes('paysall:' + p.id) ? '' : ' (' + sc.filter(x => x.startsWith('carnet:') && carnetsOf(p.id).some(c => 'carnet:' + c.path === x)).length + ' carnet·s)') + (sc.includes('detente:' + p.id) ? ' 🌴' : '')).join(', ');
+}
+let ownT = 0;
+async function loadOwnerData(force) {
+  if (!grp || !ses || !isOwner() || (!force && Date.now() - ownT < 5000)) return;
+  ownT = Date.now();
+  try {
+    const rows = await api('/rest/v1/tt_access?group_id=eq.' + grp.id + '&select=user_id,scope');
+    const m = {}; rows.forEach(r => (m[r.user_id] = m[r.user_id] || []).push(r.scope)); state.allAccess = m;
+    state.invites = await api('/rest/v1/tt_invites?group_id=eq.' + grp.id + '&select=code,note,scopes,uses,created_at&order=created_at');
+    render();
+  } catch (e) { state.allAccess = state.allAccess || {}; state.invites = state.invites || [] }
 }
 function groupHtml() {
   let h = '<div class="grp"><strong>Groupe de voyage</strong>';
@@ -271,10 +327,31 @@ function groupHtml() {
     <div class="row"><button type="button" data-a="gjoin">Rejoindre un groupe</button></div>`;
   } else {
     const owner = ses && grp.owner === ses.uid;
-    h += `<div class="row"><span>Groupe : <strong>${esc(grp.name)}</strong></span></div>
-    <div class="row"><span>Code d'invitation : <strong class="code">${esc(grp.code)}</strong></span><button type="button" data-a="gsend">Inviter…</button><button type="button" data-a="gcopy">Copier l'invitation</button>${owner ? '<button type="button" data-a="gcode">Nouveau code</button>' : ''}</div>`;
+    h += `<div class="row"><span>Groupe : <strong>${esc(grp.name)}</strong></span></div>`;
+    if (!owner) {
+      const mine = state.access;
+      const ps = paysList();
+      h += `<div><span class="st">Vos destinations :</span> ${ps.length ? ps.map(p => `<span class="chip">${esc(p.flag || '🌍')} ${esc(p.name)}${!mine || mine.includes('detente:' + p.id) ? ' · 🌴' : ''}</span>`).join(' ') : '<em>aucune pour le moment : le créateur du groupe doit vous en ouvrir une.</em>'}</div>`;
+    }
     const ms = state.members;
-    h += '<div class="mem">' + (ms ? ms.map(m => `<div class="row"><span title="${esc(m.email || '')}"><strong>${esc(m.name || (m.email || 'membre').split('@')[0])}</strong> <em>${esc(m.email || '')}</em>${m.user_id === grp.owner ? ' <em>(créateur)</em>' : ''}${m.user_id === (ses && ses.uid) ? ' <em>(vous)</em>' : ''}</span>${owner && m.user_id !== ses.uid ? `<button type="button" data-a="gkick" data-u="${esc(m.user_id)}" data-e="${esc(m.email || '')}">Retirer</button>` : ''}</div>`).join('') : '<span class="st">Chargement des membres…</span>') + '</div>';
+    h += '<strong>Membres</strong><div class="mem">' + (ms ? ms.map(m => {
+      const me = m.user_id === (ses && ses.uid), isOw = m.user_id === grp.owner;
+      let r = `<div class="row"><span title="${esc(m.email || '')}"><strong>${esc(m.name || (m.email || 'membre').split('@')[0])}</strong> <em>${esc(m.email || '')}</em>${isOw ? ' <em>(créateur)</em>' : ''}${me ? ' <em>(vous)</em>' : ''}</span>`;
+      if (owner && !isOw) {
+        const sc = (state.allAccess || {})[m.user_id] || [];
+        r += `<span class="st">${esc(accSummary(sc))}</span><button type="button" data-a="acc" data-u="${esc(m.user_id)}">🔑 Accès</button><button type="button" data-a="gkick" data-u="${esc(m.user_id)}" data-e="${esc(m.email || '')}">Retirer</button>`;
+      }
+      r += '</div>';
+      if (owner && state.accOpen === m.user_id) r += `<div class="acc-box"><strong>Accès de ${esc(m.name || m.email || 'ce membre')}</strong>${accEditor('acc-' + m.user_id, (state.allAccess || {})[m.user_id] || [])}<div class="row"><button type="button" class="main" data-a="accsave" data-u="${esc(m.user_id)}">Enregistrer les accès</button><button type="button" data-a="acccancel">Annuler</button></div></div>`;
+      return r;
+    }).join('') : '<span class="st">Chargement des membres…</span>') + '</div>';
+    if (owner) {
+      h += '<strong>Invitations</strong><p class="st" style="margin:0">Chaque invitation a son propre code et ouvre seulement les destinations que vous choisissez. Vous pourrez changer les accès à tout moment avec « 🔑 Accès ».</p>';
+      const inv = state.invites;
+      if (inv && inv.length) h += '<div class="mem">' + inv.map(i => `<div class="row"><span><strong class="code">${esc(i.code)}</strong> ${i.note ? esc(i.note) + ' · ' : ''}<span class="st">${esc(accSummary(i.scopes || []))}${i.uses ? ' · utilisée ' + i.uses + ' fois' : ''}</span></span><button type="button" data-a="isend" data-c="${esc(i.code)}">Inviter…</button><button type="button" data-a="icopy" data-c="${esc(i.code)}">Copier</button><button type="button" data-a="idel" data-c="${esc(i.code)}">Supprimer</button></div>`).join('') + '</div>';
+      if (state.newInv) h += `<div class="acc-box"><strong>Nouvelle invitation</strong><form class="row" data-f="inv"><label style="flex:1 1 220px">Pour qui ? (facultatif, pour vous repérer)<input name="note" maxlength="40" placeholder="ex. Julie"></label></form>${accEditor('invacc', [])}<div class="row"><button type="button" class="main" data-a="icreate">Créer l'invitation</button><button type="button" data-a="icancel">Annuler</button></div></div>`;
+      else h += '<div class="row"><button type="button" class="main" data-a="inew">+ Nouvelle invitation</button></div>';
+    }
     h += `<div class="row">${owner ? '<button type="button" data-a="gdel">Supprimer le groupe</button>' : '<button type="button" data-a="gleave">Quitter le groupe</button>'}</div>`;
   }
   return h + '</div>';
@@ -354,6 +431,31 @@ async function onClick(e) {
       status('Connexion au groupe…'); await token();
       const j = await api('/rest/v1/rpc/tt_join_group', { method: 'POST', body: JSON.stringify({ p_code: code }) });
       setGroup(j[0]); status('Bienvenue dans le groupe « ' + j[0].name + ' ».'); return;
+    }
+    if (a === 'acc') { state.accOpen = e.target.closest('[data-u]').dataset.u; state.newInv = false; render(); return }
+    if (a === 'acccancel') { state.accOpen = null; render(); return }
+    if (a === 'accsave') {
+      const uid = e.target.closest('[data-u]').dataset.u, want = readAcc('acc-' + uid), have = (state.allAccess || {})[uid] || [];
+      status('Enregistrement des accès…'); await token();
+      for (const sc of have.filter(x => !want.includes(x))) await api('/rest/v1/tt_access?group_id=eq.' + grp.id + '&user_id=eq.' + uid + '&scope=eq.' + encodeURIComponent(sc), { method: 'DELETE' });
+      const add = want.filter(x => !have.includes(x));
+      if (add.length) await api('/rest/v1/tt_access', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(add.map(sc => ({ group_id: grp.id, user_id: uid, scope: sc }))) });
+      state.accOpen = null; await loadOwnerData(true); status('Accès enregistrés : ils s\'appliquent à la prochaine synchronisation de ce membre.'); return;
+    }
+    if (a === 'inew') { state.newInv = true; state.accOpen = null; render(); return }
+    if (a === 'icancel') { state.newInv = false; render(); return }
+    if (a === 'icreate') {
+      const sc = readAcc('invacc'); if (!sc.length && !confirm('Cette invitation n\'ouvre aucune destination. La créer quand même ?')) return;
+      await token();
+      const j = await api('/rest/v1/tt_invites', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ group_id: grp.id, note: val('inv', 'note') || null, scopes: sc }) });
+      state.newInv = false; await loadOwnerData(true);
+      const code = j && j[0] && j[0].code; status('Invitation créée' + (code ? ' : code ' + code : '') + '. Touchez « Inviter… » pour l\'envoyer.'); return;
+    }
+    if (a === 'idel') { const c = e.target.closest('[data-c]').dataset.c; if (!confirm('Supprimer l\'invitation ' + c + ' ? Le code ne marchera plus (les personnes déjà inscrites gardent leurs accès).')) return; await token(); await api('/rest/v1/tt_invites?code=eq.' + c, { method: 'DELETE' }); await loadOwnerData(true); status('Invitation supprimée.'); return }
+    if (a === 'icopy' || a === 'isend') {
+      const t = inviteText(e.target.closest('[data-c]').dataset.c);
+      if (a === 'isend' && navigator.share) { navigator.share({ title: 'Travel & Trip', text: t }).catch(() => {}); return }
+      try { await navigator.clipboard.writeText(t); status('Invitation copiée : collez-la dans un message.') } catch (er) { prompt('Copiez cette invitation :', t) } return;
     }
     if (a === 'gcopy') { try { await navigator.clipboard.writeText(inviteText()); status('Invitation copiée : collez-la dans un message.') } catch (er) { prompt('Copiez cette invitation :', inviteText()) } return }
     if (a === 'gsend') { if (navigator.share) { navigator.share({ title: 'Travel & Trip', text: inviteText() }).catch(() => {}) } else { try { await navigator.clipboard.writeText(inviteText()); status('Invitation copiée : collez-la dans un message.') } catch (er) { prompt('Copiez cette invitation :', inviteText()) } } return }

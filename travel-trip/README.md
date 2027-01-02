@@ -97,6 +97,11 @@ Le bouton **Vérifier les mises à jour** (dans Compte) force la recherche d'une
 Dans un groupe de voyage, seul le créateur du groupe peut créer un carnet ou le mettre à la corbeille. Les autres membres consultent et complètent les carnets existants.
 Supprimer un carnet (onglet Infos) le met d'abord à la **corbeille**, en bas de la page d'accueil. De là, on peut le **restaurer**, ou le **supprimer définitivement** après une confirmation.
 
+## Destinations (pays) et accès
+La page d'accueil range les carnets par **destination** (🇹🇭 Thaïlande, 🇯🇵 Japon…). Le créateur du groupe crée les destinations (« + Nouvelle destination ») et les carnets à l'intérieur ; un carnet se change de destination dans son onglet Infos.
+Chaque **invitation** (Compte › Invitations) ouvre seulement les destinations choisies : tous les carnets du pays ou certains seulement, avec ou sans son espace Détente. Le bouton **🔑 Accès** à côté d'un membre modifie ses accès à tout moment.
+Le **🌴 Détente** est classé par pays : chacun voit les espaces des pays qui lui sont ouverts.
+
 ## Les mises à jour
 
 - Chaque nouvelle version arrive par le dépôt GitHub : soit je la publie moi-même (si GitHub est relié à Claude), soit vous remplacez les fichiers par ceux que je vous envoie.

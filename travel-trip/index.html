@@ -207,6 +207,8 @@ async function write(id){
 function go(h){location.hash=h}
 function route(){
   const h=location.hash.slice(1);
+  if(h.startsWith('pays-')){cur=null;folder=h.slice(5);renderFolder(folder);return}
+  folder=null;
   if(h.startsWith('carnet-')&&carnets[h.slice(7)]&&!carnets[h.slice(7)]._trash){cur=h.slice(7);renderCarnet()}
   else{cur=null;renderHome()}
 }
@@ -215,8 +217,13 @@ $('#home-b').onclick=()=>go('');
 $('#new-b').onclick=()=>{
   if(!canManage()){flash('Seul le créateur du groupe peut créer un carnet');return}
   if(!db){alertMsg('Impossible d\'enregistrer sur cet appareil.');return}
+  const target=folder&&folder!=='_none'?folder:(paysIds().length===1?paysIds()[0]:null);
+  if(!target&&paysIds().length>1){pickDest=true;go('');renderHome();scrollTo(0,0);return}
+  newCarnet(target);
+};
+function newCarnet(p){
   const id='c'+Date.now().toString(36);
-  carnets[id]={title:'NOUVEAU CARNET',dest:'',start:'',end:'',travelers:2,budgetTarget:0,budgetMax:0,stages:[],days:[],budget:[],checks:[],verify:[],notes:'',link:'',created:Date.now()};
+  carnets[id]={pays:p||'',title:'NOUVEAU CARNET',dest:'',start:'',end:'',travelers:2,budgetTarget:0,budgetMax:0,stages:[],days:[],budget:[],checks:[],verify:[],notes:'',link:'',created:Date.now()};
   tab='inf';save(id,1);go('carnet-'+id);
 };
 const alertMsg=t=>{$('#view').innerHTML='<p id="msg">'+esc(t)+'</p>'};
@@ -265,7 +272,81 @@ $('#view').addEventListener('click',e=>{
   if(r&&canManage()){const id=r.dataset.restore;if(!carnets[id])return;delete carnets[id]._trash;save(id,1);renderHome();flash('Carnet restauré')}
   if(x&&canManage()){const id=x.dataset.purge,c=carnets[id];if(!c)return;ask(`Supprimer définitivement le carnet « ${c.title||'Sans titre'} » ? Il sera effacé pour tout le monde et ne pourra pas être récupéré.`,()=>{delete carnets[id];save(id,1);renderHome()},'Supprimer définitivement')}
 });
+/* ---------- destinations (pays) ---------- */
+let pays={},paysLoaded=false,folder=null,pickDest=false,newDest=false;
+const FLAGS=[["🇹🇭", "Thaïlande"], ["🇯🇵", "Japon"], ["🇻🇳", "Vietnam"], ["🇰🇭", "Cambodge"], ["🇱🇦", "Laos"], ["🇲🇾", "Malaisie"], ["🇮🇩", "Indonésie"], ["🇵🇭", "Philippines"], ["🇮🇳", "Inde"], ["🇱🇰", "Sri Lanka"], ["🇨🇳", "Chine"], ["🇰🇷", "Corée du Sud"], ["🇮🇹", "Italie"], ["🇪🇸", "Espagne"], ["🇵🇹", "Portugal"], ["🇬🇷", "Grèce"], ["🇬🇧", "Royaume-Uni"], ["🇮🇪", "Irlande"], ["🇮🇸", "Islande"], ["🇳🇴", "Norvège"], ["🇲🇦", "Maroc"], ["🇪🇬", "Égypte"], ["🇹🇿", "Tanzanie"], ["🇺🇸", "États-Unis"], ["🇨🇦", "Canada"], ["🇲🇽", "Mexique"], ["🇧🇷", "Brésil"], ["🇵🇪", "Pérou"], ["🇦🇺", "Australie"], ["🇳🇿", "Nouvelle-Zélande"], ["🇫🇷", "France"]];
+const paysIds=()=>Object.keys(pays).sort((a,b)=>(pays[a].name||'').localeCompare(pays[b].name||'','fr'));
+const slugP=t=>(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'pays';
+const inPays=id=>Object.keys(carnets).filter(k=>!carnets[k]._trash&&(id==='_none'?!(carnets[k].pays&&pays[carnets[k].pays]):carnets[k].pays===id));
+async function writePays(id){if(!db)return;try{if(pays[id])await db.doc('pays/'+id).set(pays[id]);else await db.doc('pays/'+id).delete()}catch(e){alert('Destination non enregistrée : '+e.message)}}
+function nextLabel(ids){const t=ids.map(k=>countdown(carnets[k])).filter(x=>/^J-/.test(x[0]));return t.length?' · prochain départ '+t.sort((a,b)=>parseInt(a[0].slice(2))-parseInt(b[0].slice(2)))[0][0]:''}
+function destForm(){
+  return `<form class="destf" id="destf"><b>Nouvelle destination</b>
+  <label>Pays<select id="dest-pick"><option value="">Choisir…</option>${FLAGS.map(([f,n])=>`<option value="${esc(f)}|${esc(n)}">${f} ${esc(n)}</option>`).join('')}<option value="🌍|">🌍 Autre…</option></select></label>
+  <label>Nom affiché<input id="dest-name" maxlength="40" placeholder="ex. Japon"></label>
+  <div class="row"><button class="primary" type="submit">Créer la destination</button><button type="button" data-destx="1">Annuler</button></div></form>`}
 function renderHome(){
+  applyRole();
+  if(folder)return;
+  const ids0=paysIds(),none=inPays('_none');
+  const tiles=ids0.map(id=>{const n=inPays(id).length;return `<button class="pays-card" data-pays="${esc(id)}"><span class="fl">${esc(pays[id].flag||'🌍')}</span><span class="pn">${esc(pays[id].name)}</span><span class="meta">${n} carnet${n>1?'s':''}${nextLabel(inPays(id))}</span></button>`});
+  if(none.length)tiles.push(`<button class="pays-card" data-pays="_none"><span class="fl">🗂️</span><span class="pn">Sans destination</span><span class="meta">${none.length} carnet${none.length>1?'s':''}</span></button>`);
+  if(canManage()&&!newDest)tiles.push(`<button class="pays-card add" data-newdest="1"><span class="fl">＋</span><span class="pn">Nouvelle destination</span><span class="meta">Japon, Italie, Maroc…</span></button>`);
+  const total=ids0.reduce((s,id)=>s+inPays(id).length,0)+none.length;
+  $('#view').innerHTML=`<div class="home-h"><h1>Mes destinations</h1><span class="meta">${ids0.length} destination${ids0.length>1?'s':''} · ${total} carnet${total>1?'s':''}</span></div>
+  ${pickDest?`<p class="pick-note">Dans quelle destination créer le nouveau carnet ? Touchez-en une, puis « + Nouveau carnet ». <button data-pickx="1">Annuler</button></p>`:''}
+  ${newDest?destForm():''}
+  ${tiles.length?'<div class="pays-grid">'+tiles.join('')+'</div>':`<p id="msg">${canManage()?'Aucune destination pour l\'instant.':'Aucune destination ne vous est encore ouverte. Le créateur du groupe peut vous en ouvrir une depuis son compte.'}</p>`}${trashHtml()}`;
+}
+function renderFolder(id){
+  applyRole();pickDest=false;
+  const p=id==='_none'?{name:'Sans destination',flag:'🗂️'}:pays[id];
+  if(!p){go('');return}
+  const ids=inPays(id).sort((a,b)=>(carnets[a].start||'9').localeCompare(carnets[b].start||'9'));
+  $('#view').innerHTML=`<p class="crumb"><a href="#">‹ Toutes les destinations</a></p>
+  <div class="home-h"><h1>${esc(p.flag||'🌍')} ${esc(p.name)}</h1><span class="meta">${ids.length} carnet${ids.length>1?'s':''}</span></div>
+  ${canManage()&&id!=='_none'?`<div class="row folder-act"><button class="primary" data-newin="${esc(id)}">+ Nouveau carnet dans ${esc(p.name)}</button><button data-renp="${esc(id)}">✎ Renommer</button><button data-delp="${esc(id)}">🗑️ Supprimer la destination</button></div>`:''}
+  ${ids.length?'<div class="grid">'+ids.map(k=>passHtml(carnets[k],k,1)).join('')+'</div>':'<p id="msg">Aucun carnet dans cette destination pour l\'instant.</p>'}`;
+  fitAll();
+}
+$('#view').addEventListener('click',e=>{
+  const pc=e.target.closest('[data-pays]');if(pc){if(pickDest&&pc.dataset.pays!=='_none'){pickDest=false;newCarnet(pc.dataset.pays);return}go('pays-'+pc.dataset.pays);return}
+  if(e.target.closest('[data-pickx]')){pickDest=false;renderHome();return}
+  if(e.target.closest('[data-newdest]')){newDest=true;renderHome();setTimeout(()=>$('#dest-pick')?.focus(),0);return}
+  if(e.target.closest('[data-destx]')){newDest=false;renderHome();return}
+  const ni=e.target.closest('[data-newin]');if(ni&&canManage()){newCarnet(ni.dataset.newin);return}
+  const rp=e.target.closest('[data-renp]');if(rp&&canManage()){const id=rp.dataset.renp,n=prompt('Nouveau nom de la destination :',pays[id].name);if(n&&n.trim()){pays[id].name=n.trim();writePays(id);renderFolder(id)}return}
+  const dp=e.target.closest('[data-delp]');if(dp&&canManage()){const id=dp.dataset.delp,all=Object.keys(carnets).filter(k=>carnets[k].pays===id);
+    if(all.length){alert(`La destination « ${pays[id].name} » contient encore ${all.length} carnet${all.length>1?'s':''} (corbeille comprise). Déplacez-les (onglet Infos) ou supprimez-les d'abord.`);return}
+    ask(`Supprimer la destination « ${pays[id].name} » ?`,()=>{delete pays[id];writePays(id);go('')},'Supprimer');return}
+});
+$('#view').addEventListener('change',e=>{
+  if(e.target.id==='dest-pick'){const[f,n]=e.target.value.split('|');const inp=$('#dest-name');if(inp&&n)inp.value=n;if(inp&&!n)inp.focus()}
+  const ds=e.target.closest('[data-destsel]');if(ds&&cur&&canManage()){carnets[cur].pays=ds.value;save(cur,1);flash('Carnet déplacé')}
+});
+$('#view').addEventListener('submit',e=>{
+  if(e.target.id!=='destf')return;e.preventDefault();if(!canManage())return;
+  const pk=($('#dest-pick').value||'🌍|').split('|'),name=$('#dest-name').value.trim()||pk[1];
+  if(!name){$('#dest-name').focus();return}
+  let id=slugP(name),i=2;while(pays[id])id=slugP(name)+'-'+(i++);
+  pays[id]={name,flag:pk[0]||'🌍',detente:id==='thailande'?'th':'',created:Date.now()};
+  newDest=false;writePays(id);go('pays-'+id);
+});
+/* première fois : les carnets existants sont rangés dans la destination Thaïlande */
+let migrated=false;
+function migrate(){
+  if(migrated||!loaded||!paysLoaded||!canManage()||!db)return;
+  if(window.ttReady&&!window.ttReady())return;
+  migrated=true;
+  const loose=Object.keys(carnets).filter(k=>!carnets[k].pays);
+  const ids=paysIds();
+  if(!loose.length||ids.some(id=>id!=='thailande'))return;        // seulement à la toute première mise en place
+  if(!pays.thailande){pays.thailande={name:'Thaïlande',flag:'🇹🇭',detente:'th',created:Date.now()};writePays('thailande')}
+  loose.forEach(k=>{carnets[k].pays='thailande';save(k,1)});
+  refresh();
+}
+addEventListener('tt-role',()=>setTimeout(migrate,0));addEventListener('tt-synced',()=>setTimeout(migrate,0));
+function renderHomeOld(){
   applyRole();
   const ids=Object.keys(carnets).filter(id=>!carnets[id]._trash).sort((a,b)=>(carnets[a].start||'9').localeCompare(carnets[b].start||'9'));
   $('#view').innerHTML=`<div class="home-h"><h1>Mes carnets de voyage</h1><span class="meta">${ids.length} carnet${ids.length>1?'s':''}</span></div>
@@ -492,7 +573,7 @@ const panels={
     <label>Budget maximum (€)${F('budgetMax',c.budgetMax,'type="number" inputmode="decimal"')}</label>
     <label>Étapes (séparées par des virgules)<input data-f="stagesTxt" value="${esc((c.stages||[]).join(', '))}"></label>
     <label>Lien vers un document (https://…)${F('link',c.link)}</label>
-  </div>${canManage()?`<p style="margin-top:28px"><button data-delcarnet="1" style="color:var(--red)">🗑️ Mettre ce carnet à la corbeille</button></p>`:`<p class="byline" style="text-align:left">Seul le créateur du groupe peut mettre ce carnet à la corbeille.</p>`}`
+  </div>${canManage()&&paysIds().length?`<label class="destsel">Destination (dossier)<select data-destsel="1">${paysIds().map(id=>`<option value="${esc(id)}"${c.pays===id?' selected':''}>${esc(pays[id].flag||'🌍')} ${esc(pays[id].name)}</option>`).join('')}${c.pays&&pays[c.pays]?'':'<option value="" selected>— Sans destination —</option>'}</select></label>`:''}${canManage()?`<p style="margin-top:28px"><button data-delcarnet="1" style="color:var(--red)">🗑️ Mettre ce carnet à la corbeille</button></p>`:`<p class="byline" style="text-align:left">Seul le créateur du groupe peut mettre ce carnet à la corbeille.</p>`}`
 };
 function checkPanel(c,key,doneLbl,wLbl){
   const l=c[key]||[],n=l.filter(x=>x.done).length;
@@ -574,6 +655,11 @@ let needRefresh=0;
   db=await window.claude?.use?.('db').catch(()=>null);
   if(!db){clearTimeout(timer);alertMsg('Impossible d\'ouvrir le stockage de cet appareil. Vérifiez que la navigation privée est désactivée.');return}
   db.doc('app/settings').onSnapshot(s=>{const d=s.exists?s.data():null;if(d&&d.name){appName=d.name;showName()}},()=>{});
+  db.collection('pays').onSnapshot(snap=>{
+    const next={};snap.docs.forEach(d=>{next[d.id]=JSON.parse(JSON.stringify(d.data()))});pays=next;
+    if(!paysLoaded&&snap.metadata?.fromCache&&!snap.docs.length)return;
+    paysLoaded=true;migrate();if(!cur||!editing())refresh();
+  },()=>{paysLoaded=true});
   db.collection('carnets').onSnapshot(snap=>{
     clearTimeout(timer);
     const next={};snap.docs.forEach(d=>{next[d.id]=JSON.parse(JSON.stringify(d.data()))});
@@ -581,7 +667,7 @@ let needRefresh=0;
     for(const id in pend)if(!carnets[id])delete next[id];
     carnets=next;
     if(!loaded&&snap.metadata?.fromCache&&!snap.docs.length)return;
-    loaded=true;
+    loaded=true;migrate();
     if(cur&&editing()){needRefresh=1;return}
     refresh();
   },()=>{clearTimeout(timer);alertMsg('Impossible de charger les carnets. Rechargez la page.')});
@@ -913,6 +999,13 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&picked){picked=null;clearMar
 }
 .byline{margin:14px 4px 0;font-size:.9rem;color:#4F5877;text-align:right}.byline b{color:inherit}
 .trash{margin:30px 0 10px;border:2px dashed #9aa3b8;border-radius:16px;padding:12px 16px;background:#fff8}.trash summary{font-weight:800;cursor:pointer;font-size:1.05rem}.trow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid #dde}.trow>div{flex:1 1 200px;display:grid}.trow button{font:inherit;font-weight:700;border:2px solid #1B1B3A;border-radius:10px;background:#fff;padding:6px 12px;cursor:pointer}
+.pays-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px;margin-top:22px}
+.pays-card{font:inherit;text-align:left;cursor:pointer;display:grid;gap:6px;padding:20px;border:2px solid var(--line);border-radius:20px;background:var(--card);color:var(--ink);box-shadow:5px 5px 0 var(--line)}
+.pays-card:hover{transform:translate(-1px,-1px)}.pays-card .fl{font-size:2.6rem;line-height:1}.pays-card .pn{font-size:1.35rem;font-weight:800}.pays-card.add{border-style:dashed;box-shadow:none;background:transparent}.pays-card.add .fl{font-size:2rem}
+.crumb{margin:22px 0 0}.crumb a{color:var(--mute);font-weight:700;text-decoration:none}.folder-act{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px}
+.destf{display:grid;gap:10px;max-width:520px;margin-top:18px;padding:16px;border:2px solid var(--line);border-radius:16px;background:var(--card)}.destf label{display:grid;gap:4px}
+.pick-note{background:#FFF3C4;color:#1B1B3A;border:2px solid #1B1B3A;border-radius:12px;padding:10px 14px;margin-top:16px}
+.destsel{display:grid;gap:4px;max-width:420px;margin-top:18px}
 </style>
 <div id="fx-p" hidden role="dialog" aria-labelledby="fx-h">
   <button id="fx-x" aria-label="Fermer le convertisseur">×</button>
