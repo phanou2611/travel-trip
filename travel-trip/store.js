@@ -3,7 +3,7 @@
    Les données sont d'abord enregistrées sur l'appareil, puis envoyées
    au compte Supabase dès qu'une connexion est disponible. */
 (() => {
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 window.TT_VERSION = APP_VERSION;
 const KEY = 'tt-store', CFG = 'tt-cloud', SES = 'tt-session', GRP = 'tt-group', JOIN = 'tt-join';
 const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
@@ -316,7 +316,19 @@ async function onClick(e) {
         for (let t = 0; !reg.waiting && w && t < 40; t++) await new Promise(r => setTimeout(r, 250));
         w = reg.waiting;
         if (w) { if (confirm('Une nouvelle version est disponible. Mettre à jour maintenant ? (vos carnets sont conservés)')) w.postMessage('skip'); else status('Nouvelle version prête : touchez « Mettre à jour » dans le bandeau quand vous voulez.'); }
-        else status('Vous avez la dernière version (' + APP_VERSION + ').');
+        else {
+          // l'appareil est-il vraiment à jour ? (sur iPhone, une ancienne copie peut rester en mémoire)
+          let live = '';
+          try { const t = await (await fetch('store.js?fresh=' + Date.now(), { cache: 'no-store' })).text(); live = (t.match(/APP_VERSION = '([^']+)'/) || [])[1] || '' } catch (er) {}
+          if (live && live !== APP_VERSION) {
+            if (confirm('La version ' + live + ' est en ligne, mais cet appareil utilise encore la ' + APP_VERSION + '. Réparer la mise à jour maintenant ? (vos carnets sont conservés)')) {
+              status('Réparation de la mise à jour…');
+              try { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith('tt-')).map(k => caches.delete(k))); await reg.unregister() } catch (er) {}
+              location.reload(); return;
+            }
+            status('Version ' + live + ' disponible : relancez « Vérifier les mises à jour » pour réparer.');
+          } else status('Vous avez la dernière version (' + APP_VERSION + ').');
+        }
       } catch (er) { status('Vérification impossible pour le moment (hors ligne ?).') }
       return;
     }
